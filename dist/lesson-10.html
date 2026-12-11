@@ -1,0 +1,405 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Automation, reporting &amp; the lessons I would carry forward · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">REFLECTIONS</span><p class="lesson-number">CHAPTER 10 / 10</p><details class="chapter-toc" open><summary>In this chapter · 7 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-100">AI-Assisted Fuzzing &amp; Next-Gen Automation</a><a href="#section-101" class="toc-exercise">Worked example 22</a><a href="#section-102">Example 22 walkthrough</a><a href="#section-103">Practical points I took away</a><a href="#section-105">Responsible Bug Disclosure &amp; Reporting</a><a href="#section-106">References and environment troubleshooting</a><a href="#section-109">Troubleshooting notes</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Automation &amp; team practice</div><h1>Automation, reporting &amp; the lessons I would carry forward</h1><p class="reader-lede">I finish with how the pieces can be maintained and reviewed: AI-assisted harness drafts, campaign observations, crash reports and troubleshooting. The emphasis is on checking evidence and making the work understandable to the next engineer.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Where AI assistance fits into harnessing and analysis</li><li>What belongs in a reproducible, carefully scoped report</li><li>Practical campaign habits and common environment problems</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-100"><div class="section-meta">EXPLANATION</div><h2>AI-Assisted Fuzzing &amp; Next-Gen Automation</h2><aside class="editor-note"><strong>Review every generated claim</strong><p>Compile and run generated harnesses before accepting them. Check ownership, API preconditions, state reset, and whether a reported bug belongs to the library or the harness. Keep proprietary code and crash data within the team’s approved model and data-handling environment.</p></aside>
+        <p>In traditional fuzzing, compute is cheap, but <strong>human engineering time is expensive</strong>. The primary bottlenecks in any professional fuzzing campaign are:</p>
+<ol type="1">
+<li><strong>Harness Engineering</strong>: Writing and maintaining harnesses for complex C/C++ libraries with deep API states.</li>
+<li><strong>Corpus &amp; Grammar Seeding</strong>: Manually crafting syntax-valid seeds, protocol dictionaries, and input grammars.</li>
+<li><strong>Campaign Monitoring &amp; Triage</strong>: Manually monitoring multi-day fuzz runs and diagnosing hundreds of repetitive crash reports.</li>
+</ol>
+<p>Modern Large Language Models (LLMs) and agentic coding workflows fundamentally transform this workflow. Today, fuzzing teams integrate AI at every stage of the fuzzing lifecycle:</p>
+<p><img src="img/8a9c15d15cbdd2fc_light.svg" alt="AI-Assisted Fuzzing Lifecycle" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: AI-Assisted Fuzzing Lifecycle" width="1000" height="510"></p>
+<h3 id="section-100-heading-1">1. Automated Harness Synthesis with LLMs</h3>
+<p>To fuzz a library using <strong>LibFuzzer</strong> or <strong>AFL++ Persistent Mode</strong>, an engineer must write a target-specific harness that accepts raw bytes (<code>const uint8_t *Data, size_t Size</code>), transforms them into valid function arguments, initializes dependencies, and safely frees resources.</p>
+<h4 id="section-100-heading-2">The &#34;LLM-in-the-Loop&#34; Self-Correction Pipeline</h4>
+<p>Do not just prompt an LLM once. The industry best-practice (used by Google OSS-Fuzz GenAI) is an automated compiler feedback loop:</p>
+<ol type="1">
+<li><strong>Prompt</strong>: Feed the target header (<strong>.h</strong>) and example usage files (<strong>example.c</strong>) to the LLM.</li>
+<li><strong>Compile</strong>: Attempt compilation with <code>clang -fsanitize=fuzzer harness.c -o harness -lexample</code>.</li>
+<li><strong>Feedback</strong>: If compilation fails (e.g. missing include, undeclared identifier, wrong pointer type), pass the exact Clang error output back to the LLM.</li>
+<li><strong>Fuzz</strong>: Once compilation succeeds, run a 30-second dry run to ensure the harness does not immediately crash on valid initialization.</li>
+</ol>
+<h4 id="section-100-heading-3">Production Prompt Template for Harness Synthesis</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">You are a principal security engineer specializing in coverage-guided fuzzing with LibFuzzer and AFL++.
+Target Header: parser.h
+API Function: int parse_packet(const char *data, size_t len, struct parser_ctx *ctx);
+
+Task:
+Write a high-performance C LibFuzzer harness `LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size)`.
+
+Mandatory Constraints:
+1. Boundary Protection: Guard against tiny inputs: `if (Size &lt; 4 || Size &gt; 65536) return 0;`
+2. Null-Termination: If strings are required, copy input bytes into a stack or null-terminated buffer.
+3. Resource Lifecycle: Initialize context (`parser_init(&amp;ctx)`) and clean up all resources (`parser_cleanup(&amp;ctx)`) within each execution to prevent false memory leaks.
+4. Determinism: Never call exit(), abort(), sleep(), or blocking network/disk functions.
+5. In-Memory Execution: Do not write temporary files to disk; parse data entirely in memory.
+
+Output only valid, standard C code wrapped in ```c ``` without conversational commentary.
+</code></pre></div>
+<h4 id="section-100-heading-4">Example Synthesized Harness</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;stdint.h&gt;
+#include &lt;stddef.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;string.h&gt;
+#include &#34;parser.h&#34;
+
+int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+    // 1. Guard against degenerate inputs
+    if (Size &lt; 4 || Size &gt; 1048576) {
+        return 0;
+    }
+
+    // 2. Initialize library context
+    struct parser_ctx ctx;
+    if (parser_init(&amp;ctx) != 0) {
+        return 0;
+    }
+
+    // 3. Invoke target API
+    parse_packet((const char *)Data, Size, &amp;ctx);
+
+    // 4. Free resources
+    parser_cleanup(&amp;ctx);
+    return 0;
+}
+</code></pre></div>
+<h3 id="section-100-heading-5">2. Corpus Generation &amp; Grammar/Dictionary Synthesis</h3>
+<p>Coverage-guided fuzzers reach deep branches 10x faster when starting with high-quality seeds and token dictionaries rather than an empty seed.</p>
+<h4 id="section-100-heading-6">A. Automated Dictionary (.dict) Extraction</h4>
+<p>Instead of reading through 200 pages of an RFC or protocol spec to manually extract keywords, prompt your LLM:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">Extract all protocol command names, keywords, magic bytes, and syntax delimiters 
+from the attached RFC/header file into an AFL++ dictionary format (key=&#34;val&#34;).
+</code></pre></div>
+<p><strong>Result (protocol.dict):</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text"># Extracted Protocol Tokens
+header_magic=&#34;PROT\x01\x00&#34;
+cmd_auth=&#34;AUTH&#34;
+cmd_query=&#34;QUERY&#34;
+cmd_commit=&#34;COMMIT&#34;
+delim_crlf=&#34;\x0d\x0a&#34;
+tag_length=&#34;LENGTH:&#34;
+type_int=&#34;INT32&#34;
+type_blob=&#34;BLOB&#34;
+</code></pre></div>
+<h4 id="section-100-heading-7">B. Synthesizing Complex Initial Seeds</h4>
+<p>For structured formats like ASN.1, JSON, PCAP, or PDF, LLMs can instantly generate 50 distinct seeds exploring complex boundary conditions (nested objects, deep recursions, large exponents, negative numbers, extreme UTF-8 multibyte sequences).</p>
+<h3 id="section-100-heading-8">3. AI-Driven Campaign Monitoring &amp; Anomaly Detection</h3>
+<p>During multi-day fuzzing campaigns across 16 or 32 cores, automated agents can monitor <strong>fuzzer_stats</strong> and <strong>afl-whatsup</strong> to detect when a campaign has stalled.</p>
+<h4 id="section-100-heading-9">Metrics That Matter</h4>
+<ul>
+<li><strong>Stability (&lt; 90%)</strong>: Indicates non-deterministic behavior in the target (e.g. uninitialized memory, thread race conditions, ASLR, random timestamps).</li>
+<li><strong>Path Plateaus (0 new paths in 6+ hours)</strong>: The fuzzer has exhausted its current mutation strategies on the corpus.</li>
+<li><strong>Execs/sec degradation</strong>: The target is hitting slow timeouts, memory leaks, or quadratic parsing loops.</li>
+</ul>
+<h4 id="section-100-heading-10">Actionable AI Recommendations</h4>
+<ul>
+<li>If <strong>stability is low</strong>: Run <code>afl-fuzz -Z</code> to identify and ignore non-deterministic branches.</li>
+<li>If <strong>path discoveries flatline</strong>: <ol type="1">
+<li>Inject newly generated seeds or dictionaries.</li>
+<li>Switch the AFL++ scheduling algorithm to <code>-p explore</code> or <code>-p coe</code>.</li>
+<li>Turn on CMPLOG mode (<code>-c 0</code>) to bypass magic byte comparisons and checksums.</li>
+</ol>
+</li>
+</ul>
+<h3 id="section-100-heading-11">4. Automated Crash Triage &amp; Root Cause Analysis (RCA)</h3>
+<p>A campaign might discover 800 crashes, but 790 may be duplicates of the exact same bug triggered through different execution paths.</p>
+<h4 id="section-100-heading-12">Ingesting Crash Reports &amp; Source Code</h4>
+<p>Feed the AddressSanitizer (ASAN) trace, GDB backtrace, and surrounding source lines into an LLM:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">Prompt:
+You are an expert binary exploitation and vulnerability researcher.
+Analyze the following AddressSanitizer report and source code context.
+
+ASAN Report:
+==18241==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000034
+READ of size 4 at 0x602000000034 thread T0
+    #0 0x55d7 in parse_tlv parser.c:142
+    #1 0x56a1 in LLVMFuzzerTestOneInput harness.c:19
+
+Source Code (parser.c:135-150):
+135: int parse_tlv(const uint8_t *buf, size_t len) {
+136:     uint16_t tag = *(uint16_t*)buf;
+137:     uint16_t val_len = *(uint16_t*)(buf + 2);
+138:     if (len &lt; 4) return -1;
+139:     uint8_t *val = malloc(val_len);
+140:     memcpy(val, buf + 4, val_len);
+141:     // ... process val ...
+142:     uint32_t checksum = *(uint32_t*)(buf + 4 + val_len);
+143:     return 0;
+144: }
+
+Questions:
+1. What is the exact root cause?
+2. Is this crash exploitable or just a Denial of Service?
+3. Provide a unified diff patch (git diff) fixing the vulnerability cleanly.
+</code></pre></div>
+<h4 id="section-100-heading-13">Output from LLM Analyst</h4>
+<ul>
+<li><strong>Root Cause</strong>: An Integer Overflow / Out-of-Bounds Read. At line 138, the check <code>if (len &lt; 4)</code> occurs <em>after</em> reading <strong>val_len</strong> and fails to check if <code>len &gt;= 4 + val_len + 4</code>. When <strong>val_len</strong> is larger than <strong>len - 4</strong>, line 140 performs an out-of-bounds <strong>memcpy</strong>, and line 142 dereferences memory past the buffer.</li>
+<li><strong>Exploitability</strong>: High (out-of-bounds heap read and possible heap corruption).</li>
+</ul>
+<p><strong>Automated Defensive Patch</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">--- a/parser.c
++++ b/parser.c
+@@ -135,6 +135,8 @@ int parse_tlv(const uint8_t *buf, size_t len) {
++    if (len &lt; 8) return -1;
+     uint16_t tag = *(uint16_t*)buf;
+     uint16_t val_len = *(uint16_t*)(buf + 2);
+-    if (len &lt; 4) return -1;
++    if (len &lt; (size_t)(4 + val_len + 4)) return -1;
+     uint8_t *val = malloc(val_len);
+</code></pre></div>
+<h3 id="section-100-heading-14">5. Modern AI Fuzzing Frontiers &amp; Industry Tools</h3>
+<ul>
+<li><strong>Google OSS-Fuzz GenAI</strong>: Google&#39;s open-source autonomous pipeline combining LLMs with OSS-Fuzz to automatically write harnesses for hundreds of critical C/C++ packages without human intervention.</li>
+<li><strong>DARPA AIxCC (Artificial Intelligence Cyber Challenge)</strong>: Multi-million dollar competition developing Cyber Reasoning Systems (CRS) that find and fix zero-day flaws autonomously using LLMs and fuzzers.</li>
+<li><strong>SyzGPT / Kernel Spec Synthesis</strong>: Using LLMs to read Linux kernel device drivers and automatically generate Syzkaller syscall templates (<strong>.txt</strong> syzlang files), discovering bugs in undocumented ioctl interfaces.</li>
+</ul>
+<aside class="source-note"><p><strong>Key Takeaway:</strong> AI does not replace coverage-guided fuzzers (AFL++, LibFuzzer, Syzkaller). Rather, AI acts as an <strong>amplifier</strong>—automating harness generation, expanding seed grammars, diagnosing campaigns, and triaging crashes so security researchers can focus on high-impact vulnerabilities. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-101"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 22: An AI-assisted libgd harness</h2>
+        <h3 id="section-101-heading-1">AI-Assisted In-Memory Fuzzing &amp; Automated Crash Triage (libgd)</h3>
+<p><strong>What this example demonstrates:</strong> Use an LLM with compiler-in-the-loop feedback to synthesize a high-performance in-memory LibFuzzer harness for <code>libgd</code>, compile it with Clang + AddressSanitizer, run an in-memory fuzzing campaign, and use an LLM prompt to triage an AddressSanitizer crash report and generate an automated patch.<br><strong>Time: 30 Minutes</strong></p>
+<h4 id="section-101-heading-2">Background</h4>
+<p>In <strong>Exercise 15</strong>, we manually wrote a file-based harness (<code>tiff2png.c</code>) for <code>libgd</code> that read inputs from disk via <code>fopen(argv[1])</code> and ran inside the classic AFL++ forkserver. While effective, file I/O and process spawning overhead capped execution speed to ~500–1,000 execs/sec.</p>
+<p>This example shows where AI assistance can fit into the fuzzing workflow:</p>
+<ol type="1">
+<li><strong>Part 1 (Harness Synthesis):</strong> Feed the <code>gd.h</code> header and target decoder APIs (<code>gdImageCreateFromPngPtr</code> / <code>gdImageCreateFromBmpPtr</code>) to an LLM using the provided production prompt template. Synthesize an in-memory LibFuzzer harness (<code>LLVMFuzzerTestOneInput</code>) that eliminates disk I/O completely.</li>
+<li><strong>Part 2 (Compilation &amp; Fuzzing):</strong> Compile the synthesized harness with <code>afl-clang-fast -fsanitize=fuzzer,address</code> against the pre-built <code>~/fuzzing_training/excercises/libgd/build/lib/libgd.a</code> and launch an in-memory fuzzing run hitting &gt;10,000 execs/sec.</li>
+<li><strong>Part 3 (Automated Crash Triage &amp; Patching):</strong> Feed a real AddressSanitizer crash trace from <code>libgd</code> into the LLM triage prompt to extract the exact root cause, assess exploitability, and generate a unified <code>git diff</code> patch.</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-102"><div class="section-meta">WALKTHROUGH</div><h2>Example 22 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-102-heading-1">Part 1: LLM Prompt for LibFuzzer Harness Synthesis</h3>
+<p>Provide the following prompt to your LLM (ChatGPT, Claude, Gemini, or a local code model):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">You are a principal security engineer specializing in coverage-guided fuzzing with LibFuzzer and AFL++.
+
+Target Library: libgd (Graphics Draw Library)
+Target Header: &lt;gd.h&gt;
+API Functions to Target:
+  gdImagePtr gdImageCreateFromPngPtr(int size, void *data);
+  gdImagePtr gdImageCreateFromBmpPtr(int size, void *data);
+  void gdImageDestroy(gdImagePtr im);
+
+Task:
+Write a high-performance C LibFuzzer harness `LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)`.
+
+Mandatory Constraints:
+1. Boundary Protection: Guard against tiny inputs (`if (size &lt; 5 || size &gt; 1048576) return 0;`).
+2. Multi-Format Selection: Use byte 0 (`data[0] % 2`) as a selector:
+   - Case 0: Test PNG decoding (`gdImageCreateFromPngPtr`).
+   - Case 1: Test BMP decoding (`gdImageCreateFromBmpPtr`).
+   Pass the remaining bytes (`data + 1`, `size - 1`) as the image payload.
+3. Memory Leak Prevention: If the returned `gdImagePtr` is non-NULL, call `gdImageDestroy(im)` before returning.
+4. Determinism: Never call exit(), abort(), sleep(), or disk I/O functions.
+5. In-Memory Execution: Do not create temporary files on disk.
+
+Output only valid, standard C code wrapped in ```c ``` without conversational commentary.
+</code></pre></div>
+<h3 id="section-102-heading-2">Part 2: Synthesized C Harness (<code>gd_harness.c</code>)</h3>
+<p>The LLM generates the following clean, memory-safe in-memory harness:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;stdint.h&gt;
+#include &lt;stddef.h&gt;
+#include &lt;gd.h&gt;
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    // 1. Boundary check: ensure at least 1 selector byte + 4 payload bytes
+    if (size &lt; 5 || size &gt; 1048576) {
+        return 0;
+    }
+
+    // 2. Extract format selector and payload
+    uint8_t format_selector = data[0] % 2;
+    const uint8_t *payload = data + 1;
+    int payload_size = (int)(size - 1);
+
+    gdImagePtr im = NULL;
+
+    // 3. Dispatch to target in-memory decoder
+    switch (format_selector) {
+        case 0:
+            im = gdImageCreateFromPngPtr(payload_size, (void *)payload);
+            break;
+        case 1:
+            im = gdImageCreateFromBmpPtr(payload_size, (void *)payload);
+            break;
+    }
+
+    // 4. Clean up allocated image structure to prevent false memory leaks
+    if (im != NULL) {
+        gdImageDestroy(im);
+    }
+
+    return 0;
+}
+</code></pre></div>
+<h3 id="section-102-heading-3">Part 3: Compiling and Launching the Fuzzer</h3>
+<p>Navigate to <code>~/fuzzing_training/excercises/libgd</code> and compile the harness:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/libgd
+
+# Compile with AFL++ LibFuzzer driver and AddressSanitizer
+afl-clang-fast -fsanitize=address \
+  -I/home/test/fuzzing_training/excercises/libgd/build/include \
+  gd_harness.c /home/test/fuzzing_training/excercises/libgd/build/lib/libgd.a \
+  /usr/local/lib/afl/libAFLDriver.a \
+  -o gd_fuzzer \
+  -lz -lpng -lm -ljpeg -ltiff -lfreetype
+</code></pre></div>
+<p>Create a seed directory and launch AFL++:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir -p in_gd_ai out_gd_ai
+
+# Create a minimal valid PNG seed
+printf &#39;\x00\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89&#39; &gt; in_gd_ai/seed.png
+
+# Run in-memory fuzzing with ASAN
+afl-fuzz -i in_gd_ai -o out_gd_ai -m none -- ./gd_fuzzer @@
+</code></pre></div>
+<p><em>Observe the speed:</em> Because the harness operates purely in-memory with zero process spawning or disk writes, execution speeds exceed <strong>10,000+ executions/second</strong>.</p>
+<h3 id="section-102-heading-4">Part 4: Automated Crash Triage &amp; Patching Prompt</h3>
+<p>When an AddressSanitizer crash is triggered, feed the crash report into the LLM with this prompt:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">Prompt:
+You are an expert binary exploitation and vulnerability researcher.
+Analyze the following AddressSanitizer crash report from libgd and the relevant source code function.
+
+ASAN Report:
+==28491==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x60c000000034
+READ of size 4 at 0x60c000000034 thread T0
+    #0 0x55ef7a in gdImageColorMatch /home/test/fuzzing_training/excercises/libgd/src/gd_color_match.c:64:18
+    #1 0x55f9a2 in LLVMFuzzerTestOneInput /home/test/fuzzing_training/excercises/libgd/gd_harness.c:32:9
+
+Source Code Context (src/gd_color_match.c):
+60: for (x = 0; x &lt; im1-&gt;sx; x++) {
+61:     for (y = 0; y &lt; im1-&gt;sy; y++) {
+62:         int c1 = gdImageGetPixel(im1, x, y);
+63:         int c2 = gdImageGetPixel(im2, x, y);
+64:         buf[c1] = c2;
+65:     }
+66: }
+
+Task:
+1. Explain the root cause of the heap-buffer-overflow.
+2. Assess exploitability (DoS vs Information Disclosure vs RCE).
+3. Provide a git diff patch resolving the issue safely.
+</code></pre></div>
+<h3 id="section-102-heading-5">Part 5: LLM Triage Output &amp; Patch</h3>
+<ul>
+<li><strong>Root Cause Analysis: </strong><code>gdImageColorMatch()</code> assumes that color index <code>c1</code> is within the allocated bounds of <code>buf</code> (<code>buf</code> is allocated based on palette size <code>im1-&gt;colorsTotal</code>). If the image contains pixel values <code>c1 &gt;= im1-&gt;colorsTotal</code> (corrupted palette indexing), line 64 writes/reads out of bounds of <code>buf</code>.</li>
+<li><strong>Exploitability: High</strong>. An attacker controlling image pixel values can index outside the heap allocation, leading to heap corruption or information disclosure.</li>
+</ul>
+<p><strong>Automated Defensive Patch:</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">--- a/src/gd_color_match.c
++++ b/src/gd_color_match.c
+@@ -62,6 +62,8 @@ for (x = 0; x &lt; im1-&gt;sx; x++) {
+         int c1 = gdImageGetPixel(im1, x, y);
+         int c2 = gdImageGetPixel(im2, x, y);
++        if (c1 &lt; 0 || c1 &gt;= im1-&gt;colorsTotal)
++            continue;
+         buf[c1] = c2;
+     }
+ }
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-103"><div class="section-meta">EXPLANATION</div><h2>Practical points I took away</h2><ul><li>A small target and a known-good seed make it easier to distinguish a setup problem from a parsing problem.</li><li>A useful corpus represents different behavior, rather than simply containing many files.</li><li>Coverage, stability, resource use and reproducibility give execution rate its context.</li><li>Persistent execution needs a reset contract; adding workers cannot fix an unreachable parser.</li><li>A minimal input and an exact build record make a finding easier to investigate and hand over.</li><li>Modest hardware can still support useful experiments when the target boundary and campaign budget are chosen carefully.</li></ul><p>These are the habits I would carry into a future campaign. They are more useful to me than expecting every run to produce a crash.</p></section><section class="course-section" id="section-105"><div class="section-meta">EXPLANATION</div><h2>Responsible Bug Disclosure &amp; Reporting</h2>
+        <ul>
+<li><strong>Report to the Vendor First</strong>: Always submit initial vulnerability findings privately to the affected vendor or maintainers before any public discussion.</li>
+<li><strong>Locating Security Contacts</strong>: Check the project&#39;s <code>SECURITY.md</code> file, the domain&#39;s <code>/.well-known/security.txt</code>, or standard aliases like <code>security@vendor.com</code>.</li>
+<li><strong>Follow Coordinated Disclosure Windows</strong>: Adhere to the standard 90-day coordinated disclosure policy (practiced by Google Project Zero, GitHub Security Lab, and CERT/CC) to provide developers adequate time to develop, test, and release security patches.</li>
+<li><strong>Submit High-Quality Reports</strong>: <ul>
+<li>Include a minimal, deterministic reproducer (e.g. <code>repro.c</code> or testcase).</li>
+<li>Provide sanitized AddressSanitizer, UBSan, or GDB backtraces with line numbers.</li>
+<li>Clearly detail the exact compiler version, optimization flags, and environmental preconditions.</li>
+<li>Assess real-world impact objectively (e.g., Denial of Service vs. Out-of-Bounds Write / Remote Code Execution).</li>
+</ul>
+</li>
+<li><strong>Bug Bounty Platforms</strong>: Many open-source and enterprise targets operate coordinated bounty programs on platforms such as HackerOne, Bugcrowd, and Intigriti.</li>
+</ul>
+
+
+      </section><section class="course-section" id="section-106"><div class="section-meta">EXPLANATION</div><h2>References and environment troubleshooting</h2>
+        <h3 id="section-106-heading-1">Virtual machine troubleshooting for nested virtualization</h3>
+<p>To check if nested virtualization is supported on linux vm or not, run following command and you should see either vmx or svm</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">egrep &#39;(vmx|svm)&#39; --color=always /proc/cpuinfo
+</code></pre></div>
+<p>If nested virtualization is not enabled, follow the hypervisor-specific troubleshooting guides below:</p>
+<h3 id="section-106-heading-2">Hypervisor Troubleshooting</h3>
+<ul>
+<li><strong>VMware Workstation / ESXi</strong>: <a href="https://community.broadcom.com/vmware-cloud-foundation/communities/community-home/digestviewer/viewthread?MessageKey=e6e27471-43e1-48e7-a355-abe6dd78428d&amp;CommunityKey=fb707ac3-9412-4fad-b7af-018f5da56d9f" target="_blank" rel="noopener noreferrer">Enabling Nested Virtualization in VMware</a></li>
+<li><strong>Microsoft Hyper-V</strong>: <a href="https://superuser.com/questions/1330271/configuring-kvm-inside-ubuntu-hyper-v-client/1330323#1330323" target="_blank" rel="noopener noreferrer">Configuring Nested KVM inside Ubuntu on Hyper-V</a></li>
+<li><strong>Oracle VirtualBox</strong>: Enable nested hardware virtualization via the CLI:</li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">VBoxManage modifyvm &lt;VirtualMachineName&gt; --nested-hw-virt on
+</code></pre></div>
+<ul>
+<li><strong>QEMU / KVM Device Permissions</strong>: If QEMU fails with permission denied on <code>/dev/kvm</code>:</li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo chmod 666 /dev/kvm
+</code></pre></div>
+<h3 id="section-106-heading-3">Curated References &amp; Further Reading</h3>
+<h4 id="section-106-heading-4">AFL &amp; AFL++ Internals</h4>
+<ul>
+<li><a href="https://blog.ritsec.club/posts/afl-under-hood/" target="_blank" rel="noopener noreferrer">AFL Under the Hood (RITSEC)</a></li>
+<li><a href="https://flabbergasted.in/blog/afl-internals-qemu-instrumentation/" target="_blank" rel="noopener noreferrer">AFL Internals: QEMU Instrumentation</a></li>
+<li><a href="https://www.core.gen.tr/makaleler/007-afl-stats-counters-and-ui/" target="_blank" rel="noopener noreferrer">AFL Stats, Counters, and UI Internals</a></li>
+<li><a href="https://galtashma.com/posts/how-fuzzing-with-qemu-and-afl-work" target="_blank" rel="noopener noreferrer">How Fuzzing with QEMU and AFL Works (Gal Tashma)</a></li>
+</ul>
+<h4 id="section-106-heading-5">AFL++ Training &amp; Challenges</h4>
+<ul>
+<li><a href="https://github.com/mykter/afl-training/tree/main/challenges" target="_blank" rel="noopener noreferrer">AFL Training Challenges by Mykter</a></li>
+<li><a href="https://github.com/antonio-morales/Fuzzing101" target="_blank" rel="noopener noreferrer">Fuzzing101 by Antonio Morales</a></li>
+<li><a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/best_practices.md" target="_blank" rel="noopener noreferrer">AFL++ Official Best Practices Guide</a></li>
+</ul>
+<h4 id="section-106-heading-6">libFuzzer Resources</h4>
+<ul>
+<li><a href="https://github.com/Microsvuln/Awesome-Libfuzzer-Harness" target="_blank" rel="noopener noreferrer">Awesome Libfuzzer Harness Collection</a></li>
+</ul>
+<h4 id="section-106-heading-7">Linux Kernel Fuzzing &amp; Syzkaller</h4>
+<ul>
+<li><a href="https://www.collabora.com/news-and-blog/blog/2020/03/26/syzkaller-fuzzing-the-kernel/" target="_blank" rel="noopener noreferrer">Introduction to Syzkaller: Fuzzing the Linux Kernel (Collabora)</a></li>
+<li><a href="https://opensource.com/article/19/10/strace" target="_blank" rel="noopener noreferrer">Tracking Linux System Calls with Strace</a></li>
+<li><a href="https://github.com/google/syzkaller/blob/master/docs/linux/troubleshooting.md" target="_blank" rel="noopener noreferrer">Syzkaller Official Troubleshooting Guide</a></li>
+<li><a href="https://docs.kernel.org/dev-tools/gdb-kernel-debugging.html" target="_blank" rel="noopener noreferrer">Linux Kernel Debugging with GDB (Official Kernel Docs)</a></li>
+<li><a href="https://www.starlab.io/blog/using-gdb-to-debug-the-linux-kernel" target="_blank" rel="noopener noreferrer">Using GDB to Debug the Linux Kernel (Star Lab)</a></li>
+<li><a href="https://javiercarrascocruz.github.io/syzbot" target="_blank" rel="noopener noreferrer">Syzbot Internals &amp; Bug Triage Guide (Javier Carrasco)</a></li>
+<li><a href="https://github.com/google/syzkaller/blob/master/docs/internals.md" target="_blank" rel="noopener noreferrer">Syzkaller Architecture and Internals</a></li>
+<li><a href="https://github.com/google/syzkaller/blob/master/docs/linux/coverage.md" target="_blank" rel="noopener noreferrer">Kernel Code Coverage Measurement via KCOV</a></li>
+<li><a href="https://github.com/google/syzkaller/blob/master/docs/executing_syzkaller_programs.md" target="_blank" rel="noopener noreferrer">Executing and Inspecting Syzkaller Programs</a></li>
+<li><a href="https://github.com/google/syzkaller/blob/master/docs/linux/kernel_configs.md" target="_blank" rel="noopener noreferrer">Kernel Configuration for Syzkaller</a></li>
+<li><a href="https://www.cyberark.com/resources/threat-research-blog/your-nvme-had-been-syzed-fuzzing-nvme-of-tcp-driver-for-linux-with-syzkaller" target="_blank" rel="noopener noreferrer">Fuzzing NVMe over TCP Driver with Syzkaller (CyberArk)</a></li>
+<li><a href="https://scannell.me/fusekaller-the-road-to-fuzzing-fuse-with-syzkaller/" target="_blank" rel="noopener noreferrer">Fusekaller: Fuzzing FUSE with Syzkaller</a></li>
+</ul>
+<h4 id="section-106-heading-8">Additional References</h4>
+<ul>
+<li><a href="https://embetronicx.com/tutorials/linux/device-drivers/ioctl-tutorial-in-linux/" target="_blank" rel="noopener noreferrer">Linux Device Drivers: IOCTL Tutorial</a></li>
+<li><a href="https://blog.fadyothman.com/afl-winafl-tips-and-tricks-572497b02832" target="_blank" rel="noopener noreferrer">WinAFL Tips and Tricks (Fady Othman)</a></li>
+</ul>
+<h4 id="section-106-heading-9">Video Tutorials</h4>
+<ul>
+<li><a href="https://www.youtube.com/@MrHardik05/playlists" target="_blank" rel="noopener noreferrer">Hardik&#39;s Practical Fuzzing Playlist</a></li>
+<li><a href="https://www.youtube.com/watch?app=desktop&amp;v=REQcQSOIX9U" target="_blank" rel="noopener noreferrer">Syzkaller Linux Kernel Fuzzing Video Walkthrough</a></li>
+</ul>
+<aside class="source-note"><p> The linked material belongs to its respective authors. These references provide more detail on the topics discussed here. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-109"><div class="section-meta">EXPLANATION</div><h2>Troubleshooting notes</h2>
+        <div class="table-scroll"><table>
+<tr><td colspan="1" rowspan="1"><p>Issue</p>
+</td><td colspan="1" rowspan="1"><p>Potential Solution</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>AFL++ &#34;No crashes found&#34;</strong></p>
+</td><td colspan="1" rowspan="1"><p>Verify instrumentation: Run <strong>strings binary | grep afl</strong>. Ensure corpus is diverse.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>QEMU Mode is too slow</strong></p>
+</td><td colspan="1" rowspan="1"><p>Use Persistent Mode with QEMU or switch to LTO instrumentation if source is available.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>ASAN &#34;Shadow memory&#34; error</strong></p>
+</td><td colspan="1" rowspan="1"><p>Increase memory limit using <strong>-m none</strong> or check for conflicting library versions.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Syzkaller &#34;no kernel panic&#34;</strong></p>
+</td><td colspan="1" rowspan="1"><p>Ensure KCOV and KASAN are correctly enabled in the kernel <strong>.config</strong>.</p>
+</td></tr>
+</table></div>
+
+
+      </section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://aflplus.plus/docs/fuzzing_in_depth/" target="_blank" rel="noopener noreferrer">AFL++ documentation</a></li><li><a href="https://google.github.io/oss-fuzz/advanced-topics/reproducing/" target="_blank" rel="noopener noreferrer">OSS-Fuzz reproduction and regression</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>Automation is most useful when its output remains reviewable. Generated code still needs compilation and lifecycle checks, and a reported finding still needs a reproducible input and a defensible explanation.</p></section><label class="complete"><input type="checkbox" data-module="9"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-09.html"><small>Previous chapter</small><span>What changes with firmware &amp; kernel fuzzing</span></a><a href="index.html#workshop-labs"><small>Worked examples</small><span>Browse the worked examples</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

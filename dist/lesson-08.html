@@ -1,0 +1,631 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Other engines, languages &amp; continuous fuzzing · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">ECOSYSTEM</span><p class="lesson-number">CHAPTER 08 / 10</p><details class="chapter-toc" open><summary>In this chapter · 12 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-75">Fuzzing with Honggfuzz</a><a href="#section-76">Fuzzing with libFuzzer</a><a href="#section-77" class="toc-exercise">Worked example 17</a><a href="#section-78">Example 17 walkthrough</a><a href="#section-79">How to Use AFL++ with a libFuzzer Harness</a><a href="#section-80" class="toc-exercise">Worked example 18</a><a href="#section-81">Example 18 walkthrough</a><a href="#section-82">Fuzzing Python Code using Atheris</a><a href="#section-83">Fuzzing Other Languages (Rust, Java, Go)</a><a href="#section-85">Introduction to OSS-Fuzz</a><a href="#section-86" class="toc-exercise">Worked example 19</a><a href="#section-87">Example 19 walkthrough</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Fuzzing ecosystem</div><h1>Other engines, languages &amp; continuous fuzzing</h1><p class="reader-lede">AFL++ is one part of the picture. This chapter explains the callback model used by libFuzzer, the Python workflow with Atheris, other language ecosystems, and how OSS-Fuzz organizes reproducible builds and sustained fuzzing.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Honggfuzz, libFuzzer and reusable byte-buffer callbacks</li><li>Python fuzzing and the role of language-specific engines</li><li>OSS-Fuzz build definitions, containers and reproduction</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-75"><div class="section-meta">EXPLANATION</div><h2>Fuzzing with Honggfuzz</h2>
+        <p>Install</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/google/honggfuzz.git
+sudo apt-get install binutils-dev libunwind-dev libblocksruntime-dev
+make
+sudo make install
+</code></pre></div>
+<p>How to compile program with Honggfuzz?</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">hfuzz-clang -fsanitize=address imgRead.c -g -O0 -o imgRead_hfuzz
+</code></pre></div>
+<p>Fuzzing the program</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">honggfuzz -i input --workspace output -- ./imgRead_hfuzz ___FILE___
+</code></pre></div>
+<aside class="source-note"><p><strong>Note:</strong> Honggfuzz shares many operational concepts with AFL++ (coverage guidance, sanitizers, persistent workers). Its specialized hardware branch-counter mode and thread-based execution make it a valuable complementary fuzzer in your toolchain. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-76"><div class="section-meta">EXPLANATION</div><h2>Fuzzing with libFuzzer</h2><aside class="editor-note"><strong>libFuzzer status and build model</strong><p>LLVM documents libFuzzer as supported for important bug fixes, while its original authors have moved active development to Centipede. Keep Clang and the runtime matched. Compile library objects with fuzzer-no-link when they must not define main, then link the final fuzz target with fuzzer and the desired sanitizer.</p></aside>
+        <h3 id="section-76-heading-1">What is libFuzzer?</h3>
+<ul>
+<li><strong>In-Process Fuzzing Engine</strong>: Unlike AFL++ which executes target binaries as separate child processes by default, libFuzzer runs inside the same process memory space as the target library.</li>
+<li><strong>Clang/LLVM Integration</strong>: Shipped as a built-in compiler component with modern Clang (<code>-fsanitize=fuzzer</code>).</li>
+<li><strong>Direct In-Memory Mutation</strong>: Passes mutated byte buffers directly to target C/C++ API functions in memory, achieving tens of thousands of executions per second.</li>
+</ul>
+<h3 id="section-76-heading-2">The libFuzzer Harness Architecture</h3>
+<p>In libFuzzer, the fuzzer runtime provides <code>main()</code>. Your test harness implements a standardized callback entry point:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size);
+</code></pre></div>
+<p>For every test iteration, libFuzzer invokes <code>LLVMFuzzerTestOneInput</code> with:</p>
+<ul>
+<li><strong><code>Data</code></strong>: Pointer to a byte buffer in memory containing the fuzzer&#39;s mutated test input.</li>
+<li><strong><code>Size</code></strong>: The length (in bytes) of the buffer.</li>
+</ul>
+<h3 id="section-76-heading-3">Installing libFuzzer Prerequisites</h3>
+<p>Modern distributions include libFuzzer as part of the Clang compiler package:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install clang
+</code></pre></div>
+<h3 id="section-76-heading-4">How to Compile Programs with libFuzzer</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">clang -g -O1 -fsanitize=fuzzer mytarget.c # Builds the fuzz target w/o sanitizers
+clang -g -O1 -fsanitize=fuzzer,address mytarget.c # Builds the fuzz target with ASAN
+clang -g -O1 -fsanitize=fuzzer,signed-integer-overflow mytarget.c # Builds the fuzz target with a part of UBSAN
+clang -g -O1 -fsanitize=fuzzer,memory mytarget.c # Builds the fuzz target with MSAN
+</code></pre></div>
+<h3 id="section-76-heading-5">Compiling Damn Vulnerable C Program with libFuzzer</h3>
+<p>Compile the harness with libFuzzer and sanitizers enabled:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">clang -fsanitize=fuzzer,address,undefined -g imgRead_libfuzzer.c -o imgRead_libfuzzer
+</code></pre></div>
+<h3 id="section-76-heading-6">Fuzzing the program</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./imgRead_libfuzzer
+./imgRead_libfuzzer -jobs=10 -workers=4
+</code></pre></div>
+<h3 id="section-76-heading-7">Replicating crashes</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./imgRead_libfuzzer &lt;crash file&gt;
+</code></pre></div>
+<ul>
+<li><strong>Reference: </strong><a href="https://llvm.org/docs/Libfuzzer.html" target="_blank" rel="noopener noreferrer">LLVM libFuzzer Official Documentation</a></li>
+</ul>
+
+
+      </section><section class="course-section" id="section-77"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 17: The libFuzzer callback</h2>
+        <p><strong>What this example demonstrates: How to fuzz a program with Libfuzzer.</strong></p>
+
+<ul>
+<li>Modify Code to use LLVMFUzzerTestOneInput function rather then using main function.</li>
+</ul>
+<h3 id="section-77-heading-1">Hints</h3>
+<ol type="1">
+<li>you get mutated data and size of data, so you don&#39;t need to open any file.</li>
+<li>you  need to treat data as file contents i.e.  a buffer which you  read from the file.</li>
+<li>you may need to do some typecasting to change it to structure Image.</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-78"><div class="section-meta">WALKTHROUGH</div><h2>Example 17 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <p>Navigate to the exercise directory:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/libfuzzer
+</code></pre></div>
+<p>Update <code>imgRead.c</code> to add the <code>LLVMFuzzerTestOneInput</code> function (or use the pre-built <code>imgRead_libfuzzer.c</code>):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable C program to explain common vulnerability types
+//fuzz with Libfuzzer
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+#include&lt;stdint.h&gt;
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size){
+	if(size&lt;=12){
+	return 0;
+	}
+	struct Image *img;
+	img = (struct Image*)data;
+	//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+	//do not assume portable signed wraparound
+	//will cause very large/small memory allocation.
+	int size1 = img-&gt;width + img-&gt;height;
+	char* buff1=(char*)malloc(size1);
+
+	//heap buffer overflow
+	memcpy(buff1,img-&gt;data,sizeof(img-&gt;data));
+	free(buff1);
+	//double free	
+	if (size1 % 2 == 0){
+		free(buff1);
+	}
+	else{
+		//use after free
+		if(size1 % 3 == 0){
+			buff1[0]=&#39;a&#39;;
+		}
+	}
+
+	//integer underflow 0-1=-1
+	//negative so will cause very large memory allocation
+	int size2 = img-&gt;width - img-&gt;height+100;
+	//printf(&#34;Size1:%d&#34;,size1);
+	char* buff2=(char*)malloc(size2);
+
+	//heap buffer overflow
+	memcpy(buff2,img-&gt;data,sizeof(img-&gt;data));
+
+	//divide by zero
+	int size3= img-&gt;width/img-&gt;height;
+	//printf(&#34;Size2:%d&#34;,size3);
+
+	char buff3[10];
+	char* buff4 =(char*)malloc(size3);
+	memcpy(buff4,img-&gt;data,sizeof(img-&gt;data));
+
+	//OOBR read bytes past stack/heap buffer
+	char OOBR = buff3[size3];
+	char OOBR_heap = buff4[size3];
+
+	//OOBW write bytes past stack/heap buffer
+	buff3[size3]=&#39;c&#39;;
+	buff4[size3]=&#39;c&#39;;
+
+	if(size3&gt;10){
+		//memory leak here
+		buff4=0;
+	}
+	else{
+		free(buff4);
+	}
+	int size4 = img-&gt;width * img-&gt;height;
+	if(size4 % 2 == 0){
+		//stack exhaustion here
+		stack_operation();
+	}
+	else{
+		//heap exhaustion here
+		char *buff5;
+		do{
+		buff5 = (char*)malloc(size4);
+		}while(buff5);
+	}
+	free(buff2);
+//}
+//else
+//	printf(&#34;invalid header\r\n&#34;);
+return 0;
+}
+</code></pre></div>
+<h3 id="section-78-heading-1">Compiling with libFuzzer Support</h3>
+<p>Compile the harness with libFuzzer and sanitizers enabled:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">clang -fsanitize=fuzzer,address,undefined -g imgRead_libfuzzer.c -o imgRead_libfuzzer
+</code></pre></div>
+<h3 id="section-78-heading-2">Fuzzing the program</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./imgRead_libfuzzer
+</code></pre></div>
+<p>Continuous Fuzzing: How can we run the harness across multiple jobs and workers?</p>
+<p>Execute the following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./imgRead_libfuzzer -jobs=10
+./imgRead_libfuzzer -fork=1 -ignore_crashes=1
+</code></pre></div>
+<p>Press Ctrl+c to cancel.</p>
+<aside class="source-note"><p> Note: In some container environments, <code>Ctrl+C</code> signal forwarding may be swallowed by the init process (see [OSS-Fuzz Issue #4547](https://github.com/google/oss-fuzz/issues/4547)). You can terminate the process with <code>kill -9</code> from another terminal. </p>
+</aside>
+
+
+      </div></details></section><section class="course-section" id="section-79"><div class="section-meta">EXPLANATION</div><h2>How to Use AFL++ with a libFuzzer Harness</h2>
+        <p>AFL++ can compile and fuzz libFuzzer harnesses directly by linking against AFL&#39;s fuzz driver (<code>-fsanitize=fuzzer</code> or <code>/usr/local/lib/afl/libAFLDriver.a</code>). Let&#39;s compile and test our <code>imgRead_libfuzzer.c</code> harness with AFL++:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/libfuzzer
+afl-clang-fast -fsanitize=fuzzer -O0 imgRead_libfuzzer.c -o imgRead_lib_afl
+</code></pre></div>
+<aside class="source-note"><p><strong>Compiler Flag Note:</strong> We specify <code>-O0</code> here to prevent compiler optimizations from dead-code stripping our test harness logic, ensuring AFL++ accurately observes all basic blocks. </p>
+</aside>
+<p>Now launch AFL++ against the compiled harness:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -- ./imgRead_lib_afl
+</code></pre></div>
+<aside class="source-note"><p><strong>In-Memory Execution:</strong> Notice that the command omits <code>@@</code>. Because libFuzzer harnesses implement <code>LLVMFuzzerTestOneInput</code>, AFL&#39;s driver feeds generated bytes directly into the function parameter in memory rather than reading from a file. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-80"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 18: Historical OpenSSL bug examples</h2>
+        <h3 id="section-80-heading-1">Fuzzing OpenSSL (CVE-2022-3602 &amp; CVE-2023-0286)</h3>
+<p><strong>What this example demonstrates: Write LibFuzzer harnesses to rediscover real-world OpenSSL vulnerabilities (CVE-2022-3602 &amp; CVE-2023-0286)</strong></p>
+
+<ol type="1">
+<li><strong>Part 1 (CVE-2022-3602)</strong>: <ul>
+<li>Read the vulnerability advisory for <strong>CVE-2022-3602</strong> (Punycode decoding 4-byte stack buffer overflow).</li>
+<li>Identify the vulnerable version range (OpenSSL 3.0.0 to 3.0.6).</li>
+<li>Clone OpenSSL and checkout tag <strong>openssl-3.0.6</strong>.</li>
+<li>Compile OpenSSL and build a LibFuzzer harness targeting <strong>ossl_punycode_decode</strong>.</li>
+<li>Run the fuzzer with ASAN to catch the stack/heap buffer overflow and analyze the off-by-one boundary check in GDB.</li>
+</ul>
+</li>
+<li><strong>Part 2 (CVE-2023-0286)</strong>: <ul>
+<li>Read the vulnerability advisory for <strong>CVE-2023-0286</strong> (X.400 address comparison type confusion / Use-After-Free).</li>
+<li>Write a LibFuzzer harness targeting <strong>GENERAL_NAME_cmp</strong>.</li>
+<li>Compile and fuzz to trigger the memory corruption crash.</li>
+<li>Debug the crash in GDB to identify how type confusion triggers a dereference of arbitrary attacker-controlled heap memory.</li>
+</ul>
+</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-81"><div class="section-meta">WALKTHROUGH</div><h2>Example 18 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-81-heading-1">Part 1: CVE-2022-3602 (Punycode 4-byte Buffer Overflow)</h3>
+<ul>
+<li><strong>Vulnerable Versions</strong>: OpenSSL 3.0.0 through 3.0.6</li>
+<li><strong>NVD Reference</strong>: <a href="https://nvd.nist.gov/vuln/detail/CVE-2022-3602" target="_blank" rel="noopener noreferrer">CVE-2022-3602 Details</a></li>
+</ul>
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> On your VM, OpenSSL 3.0.6 is already cloned and pre-compiled with static libraries in <code>~/fuzzing_training/excercises/openssl/build_3.0.6/</code>. You can jump directly to <code>cd ~/fuzzing_training/excercises/openssl</code> and proceed to Step 2! (Example harnesses are also located in <code>FuzzingHarness/</code>). </p>
+</aside>
+<h4 id="section-81-heading-2">1. Clone and Checkout Vulnerable Release (Optional if building from scratch)</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/openssl/openssl.git
+cd openssl
+git checkout openssl-3.0.6
+</code></pre></div>
+<p>Compile and install OpenSSL locally:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./Configure --prefix=$(pwd)/build_3.0.6
+make -j$(nproc)
+make install
+</code></pre></div>
+<p>This installs the vulnerable version of OpenSSL inside <code>build_3.0.6/</code>.</p>
+<h4 id="section-81-heading-3">2. Create the LibFuzzer Harness</h4>
+<p>Save the following harness as <code>fuzz_punycode_decode.c</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;stddef.h&gt;
+#include &lt;stdint.h&gt;
+#include &#34;../include/crypto/punycode.h&#34;
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    unsigned int bar[32];
+    unsigned int x = 32;
+
+    ossl_punycode_decode((const char*)data, size, bar, &amp;x);
+    return 0;
+}
+</code></pre></div>
+<p>Compile the harness linking against the static OpenSSL libraries:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">clang -fsanitize=fuzzer,address,undefined fuzz_punycode_decode.c -o fuzz_punycode_decode ./build_3.0.6/lib64/libcrypto.a ./build_3.0.6/lib64/libssl.a
+</code></pre></div>
+<p>Run the fuzzer:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./fuzz_punycode_decode
+</code></pre></div>
+<p>AddressSanitizer detects the buffer overflow within seconds: <img src="img/4fa9fd816f1122ee.png" alt="punnycode crash" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: punnycode crash" width="1902" height="929"></p>
+<h3 id="section-81-heading-4">Root Cause Analysis</h3>
+<p><img src="img/185fa0fa69543d37.png" alt="punycode diff" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: punycode diff" width="1368" height="235"></p>
+<p>In the vulnerable version of <code>ossl_punycode_decode</code>, an off-by-one check (<code>&gt;</code> instead of <code>&gt;=</code>) allowed one additional decoded 4-byte integer to be written past the bounds of the caller&#39;s 32-element array. The patch adds <code>&lt;=</code> to properly enforce the buffer boundary.</p>
+<h3 id="section-81-heading-5">Part 2: CVE-2023-0286 (X.400 Type Confusion / UAF)</h3>
+<p>Save the following LibFuzzer harness targeting <code>GENERAL_NAME_cmp</code> as <code>fuzz_v3name.c</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;string.h&gt;
+#include &lt;openssl/e_os2.h&gt;
+#include &lt;openssl/x509.h&gt;
+#include &lt;openssl/x509v3.h&gt;
+
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+    GENERAL_NAME *namesa;
+    GENERAL_NAME *namesb;
+
+    const unsigned char *derp = data;
+    /*
+     * Create two instances of GENERAL_NAME to ensure
+     * distinct pointer comparisons.
+     */
+    namesa = d2i_GENERAL_NAME(NULL, &amp;derp, size);
+    derp = data;
+    namesb = d2i_GENERAL_NAME(NULL, &amp;derp, size);
+    GENERAL_NAME_cmp(namesa, namesb);
+    if (namesa != NULL)
+        GENERAL_NAME_free(namesa);
+    if (namesb != NULL)
+        GENERAL_NAME_free(namesb);
+    return 0;
+}
+</code></pre></div>
+<h3 id="section-81-heading-6">Root Cause Analysis</h3>
+<p><img src="img/cc055563b1ad8edc.png" alt="cve-2023-0286" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: cve-2023-0286" width="641" height="270"></p>
+<p>This is a type-confusion vulnerability: <code>ASN1_TYPE_cmp</code> was invoked instead of <code>ASN1_STRING_cmp</code>. When processing malformed X.400 otherName certificates, this mismatch caused arbitrary heap memory to be dereferenced.</p>
+<p>Compile the harness with LibFuzzer and AddressSanitizer:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">clang -fsanitize=fuzzer,address,undefined fuzz_v3name.c -o fuzz_v3name ./build_3.0.6/lib64/libcrypto.a ./build_3.0.6/lib64/libssl.a 
+</code></pre></div>
+<p>Run the fuzzer:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./fuzz_v3name
+</code></pre></div>
+<p>AddressSanitizer catches the invalid dereference / crash: <img src="img/67ab701c3a369f07.png" alt="v3name crash" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: v3name crash" width="1900" height="941"></p>
+<p>Targeted in-memory LibFuzzer harnesses allow security researchers to isolate and thoroughly test complex cryptographic parsing routines without the overhead of spinning up entire client/server network stacks.</p>
+
+
+      </div></details></section><section class="course-section" id="section-82"><div class="section-meta">EXPLANATION</div><h2>Fuzzing Python Code using Atheris</h2>
+        <p>Atheris is a coverage-guided fuzzer for Python code developed by Google. It can fuzz pure Python code as well as native C/C++ CPython extension modules. Atheris is built on top of LibFuzzer and integrates seamlessly with AddressSanitizer and UndefinedBehaviorSanitizer.</p>
+<h3 id="section-82-heading-1">Install</h3>
+<p>Clone the Git repository and install Atheris:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/google/atheris.git
+cd atheris
+pip3 install .
+</code></pre></div>
+<p>Inspect the provided examples:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">custom_mutator_example.py  fuzzing_example.py  json_fuzzer  regex_fuzzing_example.py
+example_library.py         idna_fuzzer         __pycache__  yaml_fuzzer
+</code></pre></div>
+<p>Fuzzing Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="python" class="language-python">#!/usr/bin/python3
+
+# Copyright 2020 Google LLC
+# Copyright 2021 Fraunhofer FKIE
+#
+# Licensed under the Apache License, Version 2.0 (the &#34;License&#34;);
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an &#34;AS IS&#34; BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+&#34;&#34;&#34;An example of fuzzing in Python.&#34;&#34;&#34;
+
+import atheris
+import sys
+
+# This tells Atheris to instrument all functions in the `struct` and
+# `example_library` modules.
+with atheris.instrument_imports():
+  import struct
+  import example_library
+
+@atheris.instrument_func  # Instrument the TestOneInput function itself
+def TestOneInput(data):
+  &#34;&#34;&#34;The entry point for our fuzzer.
+
+  This is a callback that will be repeatedly invoked with different arguments
+  after Fuzz() is called.
+  We translate the arbitrary byte string into a format our function being fuzzed
+  can understand, then call it.
+
+  Args:
+    data: Bytestring coming from the fuzzing engine.
+  &#34;&#34;&#34;
+  if len(data) != 4:
+    return  # Input must be 4 byte integer.
+
+  number, = struct.unpack(&#39;&lt;I&#39;, data)
+  example_library.CodeBeingFuzzed(number)
+
+atheris.Setup(sys.argv, TestOneInput)
+atheris.Fuzz()
+</code></pre></div>
+<p>Library Code, its like below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># Copyright 2021 Fraunhofer FKIE
+#
+# Licensed under the Apache License, Version 2.0 (the &#34;License&#34;);
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an &#34;AS IS&#34; BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+def CodeBeingFuzzed(number):
+  &#34;&#34;&#34;Raises an exception if number is 17.&#34;&#34;&#34;
+  if number == 17:
+    raise RuntimeError(&#39;Number was seventeen!&#39;)
+</code></pre></div>
+<p>Fuzzer Logic then it raises error. Run Fuzzer with following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">chmod +x fuzzing_example.py
+./fuzzing_example.py
+</code></pre></div>
+<p>Output:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">❯ ./fuzzing_example.py
+INFO: Instrumenting struct
+INFO: Instrumenting _struct
+WARNING: It looks like this module is imported by a custom loader. Atheris has experimental support for this. However, it may be incompatible with certain libraries. If you experience unusual errors or poor coverage collection, try atheris.instrument_all() instead, add enable_loader_override=False to instrument_imports(), or file an issue on GitHub.
+INFO: Instrumenting example_library
+INFO: Using built-in Libfuzzer
+WARNING: Failed to find function &#34;__sanitizer_acquire_crash_state&#34;.
+WARNING: Failed to find function &#34;__sanitizer_print_stack_trace&#34;.
+WARNING: Failed to find function &#34;__sanitizer_set_death_callback&#34;.
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 3655926341
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: A corpus is not provided, starting from an empty corpus
+#2      INITED cov: 2 ft: 2 corp: 1/1b exec/s: 0 rss: 38Mb
+#50     NEW    cov: 5 ft: 5 corp: 2/5b lim: 4 exec/s: 0 rss: 38Mb L: 4/4 MS: 3 ChangeByte-CrossOver-CopyPart-
+
+ === Uncaught Python exception: ===                                                         
+RuntimeError: Number was seventeen!                                                         
+Traceback (most recent call last):
+  File &#34;~/fuzzing_training/atheris/example_fuzzers/./fuzzing_example.py&#34;, line 45, in TestOneInput
+    example_library.CodeBeingFuzzed(number)
+  File &#34;~/fuzzing_training/atheris/example_fuzzers/example_library.py&#34;, line 19, in CodeBeingFuzzed
+    raise RuntimeError(&#39;Number was seventeen!&#39;)
+RuntimeError: Number was seventeen!
+
+==514500== ERROR: libFuzzer: fuzz target exited
+SUMMARY: libFuzzer: fuzz target exited
+MS: 5 ChangeBit-ShuffleBytes-InsertRepeatedBytes-CopyPart-ChangeBinInt-; base unit: adc83b19e793491b1c6ea0fd8b46cd9f32e592fc
+0x11,0x0,0x0,0x0,
+\021\000\000\000
+artifact_prefix=&#39;./&#39;; Test unit written to ./crash-498bcbf6cbffcc8dd2623f388d81f44cfad1014d
+Base64: EQAAAA==
+</code></pre></div>
+<p>This way we can fuzz python code.</p>
+<h3 id="section-82-heading-2">Differential Fuzzing?</h3>
+<p>Concept to two programs and check their output. if output differs then  some issue with one of the application. Example for python which parses json data:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="python" class="language-python">❯ cat json_differential_fuzzer.py
+#!/usr/bin/python3
+
+# Copyright 2020 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the &#34;License&#34;);
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an &#34;AS IS&#34; BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+&#34;&#34;&#34; An example native JSON vs uJSON differential fuzzer.
+
+This fuzzer looks for differences between the built-in json library and the
+native ujson library. The ujson library should be built for coverage and,
+optionally, Address Sanitizer.
+(see build_install_ujson.sh and the instructions for sanitizers:
+https://github.com/google/atheris/blob/master/using_sanitizers.md)
+
+This fuzzer has found a bug with inconsistent handling of integers with
+too-high magnitude. uJSON sometimes refuses to process numbers that are too far
+from 0 with &#34;Value is too big!&#34; or the equivalent for values that are too
+negative. However, other times it happily processes them with two&#39;s compliment
+mod. As an example, it refuses to parse &#34;-9223372036854775809&#34; (the first
+integer not representable in a 64-bit signed number) with &#34;Value is too small&#34;;
+but it will happily parse &#34;-80888888888888888888&#34;, a significantly more negative
+number. However, it parses it as -9223372036854775808. The JSON spec
+(https://tools.ietf.org/html/rfc7159#section-6) &#34;allows implementations to set
+limits on the range and precision of numbers accepted&#34;, so failing to parse
+values that are too big or too small is technically fine; however,
+misinterpreting them is not.
+&#34;&#34;&#34;
+
+import atheris
+import sys
+with atheris.instrument_imports():
+  import json
+  import ujson
+
+@atheris.instrument_func
+def ClearAllIntegers(data):
+  &#34;&#34;&#34;Used to prevent known bug; sets all integers in data recursively to 0.&#34;&#34;&#34;
+  if type(data) == int:
+    return 0
+  if type(data) == list:
+    for i in range(0, len(data)):
+      data[i] = ClearAllIntegers(data[i])
+  if type(data) == dict:
+    for k, v in data:
+      data[k] = ClearAllIntegers(v)
+  return data
+
+@atheris.instrument_func
+def TestOneInput(input_bytes):
+  fdp = atheris.FuzzedDataProvider(input_bytes)
+  original = fdp.ConsumeUnicode(sys.maxsize)
+
+  try:
+    ujson_data = ujson.loads(original)
+    json_data = json.loads(original)
+  except Exception as e:
+    # It would be interesting to enforce that if one of the libraries throws an
+    # exception, the other does too. However, uJSON accepts many invalid inputs
+    # that are uninteresting, such as &#34;00&#34;. So, that is not done.
+    return
+
+  # Uncomment these lines to ignore the errors described in the docstring of
+  # this file.
+  json_data = ClearAllIntegers(json_data)
+  ujson_data = ClearAllIntegers(ujson_data)
+
+  json_dumped = json.dumps(json_data)
+  ujson_dumped = json.dumps(ujson_data)
+
+  if json_dumped != ujson_dumped:
+    raise RuntimeError(
+        &#34;Decoding/encoding disagreement!\nInput: %s\nJSON data: %s\nuJSON data: %s\nJSON-dumped: %s\nuJSON-dumped: %s\n&#34;
+        % (original, json_data, ujson_data, json_dumped, ujson_dumped))
+
+def main():
+  atheris.Setup(sys.argv, TestOneInput)
+  atheris.Fuzz()
+
+if __name__ == &#34;__main__&#34;:
+  main()
+</code></pre></div>
+<p>Implementation and another one which is ultrajson. if json_dumped is not equal to ujson_dumped, it will raise an error.</p>
+
+
+      </section><section class="course-section" id="section-83"><div class="section-meta">EXPLANATION</div><h2>Fuzzing Other Languages (Rust, Java, Go)</h2><aside class="editor-note"><strong>Language ecosystem update</strong><p>For modern Go projects, start with Go’s built-in testing fuzz support (go test -fuzz) rather than assuming an older gofuzz setup. Rust cargo-fuzz and Java Jazzer have their own toolchain and runtime requirements. The input contract and failure oracle remain more important than selecting an engine by name.</p></aside>
+        <p>Yes—the fuzzing ecosystem features numerous libFuzzer-compatible engines tailored for memory-safe languages:</p>
+<ul>
+<li><strong>Java</strong>: <a href="https://github.com/CodeIntelligenceTesting/jazzer" target="_blank" rel="noopener noreferrer">Jazzer</a></li>
+<li><strong>Rust</strong>: <a href="https://github.com/rust-fuzz/cargo-fuzz" target="_blank" rel="noopener noreferrer">cargo-fuzz</a></li>
+<li><strong>Go</strong>: <a href="https://github.com/google/gofuzz" target="_blank" rel="noopener noreferrer">gofuzz</a></li>
+</ul>
+<p>Once you are comfortable with basics of fuzzing, you can use/create/modify such fuzzers.</p>
+
+
+      </section><section class="course-section" id="section-85"><div class="section-meta">EXPLANATION</div><h2>Introduction to OSS-Fuzz</h2>
+        <p>Fuzzing complex software at scale requires substantial computational resources, infrastructure, and continuous maintenance. Google provides OSS-Fuzz—a continuous fuzzing service for critical open-source software running on Google Cloud infrastructure (ClusterFuzz) across tens of thousands of CPU cores. The pipeline automates the entire vulnerability lifecycle: from corpus generation and mutation, to crash triaging, deduplication, and upstream bug reporting.</p>
+<p>OSS-Fuzz is also an invaluable blueprint for security researchers looking to understand how production targets are harnessed, built with sanitizers, and fuzzed in CI/CD environments. In these notes, the useful points are OSS-Fuzz’s project structure, local configuration, and reproducible containerized fuzz targets.</p>
+<h3 id="section-85-heading-1">How to setup?</h3>
+<p>Clone the official Google OSS-Fuzz repository:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/google/oss-fuzz.git
+</code></pre></div>
+<ul>
+<li><strong><code>infra/helper.py</code></strong>: The primary CLI orchestration tool used to build images, compile targets, and run fuzzers locally.</li>
+<li><strong><code>projects/</code></strong><strong> Directory</strong>: Contains subdirectories for every integrated open-source project (e.g., <code>projects/libtiff/</code>, <code>projects/openssl/</code>).</li>
+<li><strong>Project Configuration Files</strong> (e.g., inside <code>projects/libtiff/</code>): <ul>
+<li><strong><code>Dockerfile</code></strong>: Defines the container build environment, dependencies, and repository checkout.</li>
+<li><strong><code>build.sh</code></strong>: The shell script executed inside the container to compile target binaries with sanitizers and link them against fuzz engines.</li>
+<li><strong><code>project.yaml</code></strong>: Metadata containing maintainer contact details, project homepage, and supported sanitizers.</li>
+<li><strong>Target Fuzz Harnesses</strong>: The dedicated <code>LLVMFuzzerTestOneInput</code> entrypoint implementations (such as <a href="https://gitlab.com/libtiff/libtiff/-/blob/master/contrib/oss-fuzz/tiff_read_rgba_fuzzer.cc" target="_blank" rel="noopener noreferrer">tiff_read_rgba_fuzzer.cc</a>).</li>
+</ul>
+</li>
+</ul>
+<p>OSS-Fuzz requires a fuzzing harness (compatible with LibFuzzer).</p>
+<aside class="source-note"><p><strong>Docker Environment:<br></strong> OSS-Fuzz is natively built around Docker containers. Inside the pre-configured workshop VM, Docker (`docker.io`) is already installed and running with appropriate permissions. You can skip the installation steps and proceed directly to cloning the repository. </p>
+</aside>
+<h4 id="section-85-heading-2">Optional: Install Docker (if not already running)</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install -y docker.io
+sudo systemctl enable docker --now
+sudo usermod -aG docker $USER
+</code></pre></div>
+<h4 id="section-85-heading-3">Clone OSS-Fuzz</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone --depth 1 https://github.com/google/oss-fuzz.git
+cd oss-fuzz
+</code></pre></div>
+<h4 id="section-85-heading-4">Build Project Docker Image</h4>
+<p>Run from the <strong>oss-fuzz</strong> directory:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">python3 infra/helper.py build_image --pull libtiff
+</code></pre></div>
+<p><em>(Pass </em></p>
+<p><strong><em>–pull</em></strong></p>
+<p><em> or press </em></p>
+<p><strong><em>y</em></strong></p>
+<p><em> when prompted to automatically pull Google&#39;s latest base compiler images from GCR).</em></p>
+<p>Build the Fuzz Targets and Dependencies:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">python3 infra/helper.py build_fuzzers --sanitizer address libtiff
+</code></pre></div>
+<p>The script compiles the fuzz target with AddressSanitizer and copies the seed corpus. Let&#39;s inspect the <code>build/out</code> directory, which contains the target dictionary file, compiled fuzzers, and supporting libraries. <img src="img/9fed0b6b95313dec.png" alt="oss fuzz out dir" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: oss fuzz out dir" width="1803" height="429"></p>
+<p>Launch the containerized fuzzer with the following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">python3 infra/helper.py run_fuzzer --engine Libfuzzer --sanitizer address libtiff tiff_read_rgba_fuzzer 
+</code></pre></div>
+<p>You will observe the following active fuzzing output: <img src="img/aec1f1ec0a3e6e07.png" alt="oss fuzz fuzzing" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: oss fuzz fuzzing" width="1781" height="536"></p>
+<p>Press <strong>Ctrl+C</strong> to stop fuzzing. Any discovered crashes will be saved in the <code>build/out/libtiff/</code> directory.</p>
+<h3 id="section-85-heading-5">Replicating OSS-Fuzz Crashes</h3>
+<p>Use the <code>reproduce</code> subcommand to verify crashes found through OSS-Fuzz:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">python3 infra/helper.py reproduce libtiff tiff_read_rgba_fuzzer build/out/libtiff/crash-34ea7ee5b5a5f70d9176a17642a863e18c29ede2
+</code></pre></div>
+
+
+      </section><section class="course-section" id="section-86"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 19: A local OSS-Fuzz workflow</h2>
+        <p><strong>What this example demonstrates: learning how to fuzz any oss-fuzz program</strong></p>
+
+<h3 id="section-86-heading-1">Select 1 or 2, C based projects from oss-fuzz/project directory and do the following:</h3>
+<ul>
+<li>Understand project structure.</li>
+<li>Understand fuzzers, how they are written, what component they are targeting?</li>
+<li>Fuzz them.</li>
+</ul>
+<h3 id="section-86-heading-2">Check Java and Python Based Projects</h3>
+<ul>
+<li>For Java, OSS-Fuzz integrates <strong>Jazzer</strong></li>
+<li>For Python, OSS-Fuzz integrates <strong>Atheris</strong></li>
+</ul>
+<p>Explore how these harnesses are structured and execute a test fuzzing run.</p>
+
+
+      </section><section class="course-section solution-section" id="section-87"><div class="section-meta">WALKTHROUGH</div><h2>Example 19 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <p>The core of OSS-Fuzz is the <strong>Dockerfile</strong> and <strong>build.sh</strong> in each project directory. To run a fuzzer locally:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/oss-fuzz
+
+# Build base image
+python3 infra/helper.py build_image &lt;project&gt;
+# Build fuzzer with ASAN
+python3 infra/helper.py build_fuzzers --sanitizer address &lt;project&gt;
+# Fuzzing
+python3 infra/helper.py run_fuzzer &lt;project&gt; &lt;fuzzer&gt;
+</code></pre></div>
+
+
+      </div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://llvm.org/docs/LibFuzzer.html" target="_blank" rel="noopener noreferrer">LLVM libFuzzer</a></li><li><a href="https://github.com/google/atheris" target="_blank" rel="noopener noreferrer">Atheris documentation</a></li><li><a href="https://google.github.io/oss-fuzz/advanced-topics/reproducing/" target="_blank" rel="noopener noreferrer">OSS-Fuzz reproduction</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>The engine changes, but the core questions stay familiar: what accepts the input, which behavior is reached, what counts as a failure, and how the result can be reproduced.</p></section><label class="complete"><input type="checkbox" data-module="7"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-07.html"><small>Previous chapter</small><span>Applying the ideas to real projects</span></a><a href="lesson-09.html"><small>Next chapter</small><span>What changes with firmware &amp; kernel fuzzing</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">AFL++ Cmplog &amp; Redqueen: Magic Byte Roadblock Bypass</text>
+    <text x="0" y="40" class="t-sub">Extracting operands from CMP and strcmp instructions at runtime to solve multi-byte checks without symbolic execution</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <rect width="928" height="375" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect width="928" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="16" y="21" class="card-h" fill="#0284c7">Input-to-State Matching Architecture: Bypassing Multi-Byte Validation Checks</text>
+
+    <!-- 3-STAGE PIPELINE -->
+    <g transform="translate(24, 48)">
+      <!-- 1. THE ROADBLOCK -->
+      <g transform="translate(0, 0)">
+        <rect width="270" height="150" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+        <rect width="270" height="26" rx="8" fill="#dc2626"/>
+        <text x="135" y="18" class="f-sans" font-size="11.5px" font-weight="700" fill="#ffffff" text-anchor="middle">1. THE ROADBLOCK (MAGIC BYTES)</text>
+
+        <g transform="translate(12, 36)">
+          <rect width="246" height="60" rx="4" fill="#f1f5f9" stroke="#dc2626"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="700" fill="#0f172a">if (magic == 0x38394649) {</text>
+          <text x="28" y="42" class="f-mono" font-size="10.5px" fill="#d97706">// Checks for "GIF8" magic</text>
+          <text x="12" y="56" class="f-mono" font-size="11px" font-weight="700" fill="#0f172a">}</text>
+        </g>
+        <text x="135" y="120" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">Probability: 1 in 4.29 Billion (2^32)</text>
+        <text x="135" y="138" class="meta-txt" text-anchor="middle">Pure random bitflips fail</text>
+      </g>
+
+      <path d="M 270 75 L 300 75" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+
+      <!-- 2. CMPLOG INSTRUMENTATION -->
+      <g transform="translate(300, 0)">
+        <rect width="280" height="150" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+        <rect width="280" height="26" rx="8" fill="#d97706"/>
+        <text x="140" y="18" class="f-sans" font-size="11.5px" font-weight="700" fill="#ffffff" text-anchor="middle">2. CMPLOG RUNTIME LOGGING</text>
+
+        <g transform="translate(12, 36)">
+          <rect width="256" height="70" rx="4" fill="#f1f5f9" stroke="#d97706"/>
+          <text x="10" y="18" class="f-mono" font-size="10.5px" fill="#64748b">// Logs both CMP operands:</text>
+          <text x="10" y="38" class="f-mono" font-size="11.5px" font-weight="800" fill="#d97706">arg1: 0x41414141 ("AAAA")</text>
+          <text x="10" y="56" class="f-mono" font-size="11.5px" font-weight="800" fill="#16a34a">arg2: 0x38394649 ("GIF8")</text>
+        </g>
+        <text x="140" y="128" class="f-sans" font-size="11px" font-weight="800" fill="#d97706" text-anchor="middle">Operands Logged to Shared Memory</text>
+        <text x="140" y="142" class="meta-txt" text-anchor="middle">AFL_LLVM_CMPLOG=1 hooks cmp/strcmp</text>
+      </g>
+
+      <path d="M 580 75 L 610 75" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+      <!-- 3. REDQUEEN SOLVER -->
+      <g transform="translate(610, 0)">
+        <rect width="270" height="150" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+        <rect width="270" height="26" rx="8" fill="#16a34a"/>
+        <text x="135" y="18" class="f-sans" font-size="11.5px" font-weight="700" fill="#ffffff" text-anchor="middle">3. REDQUEEN INPUT REPLACEMENT</text>
+
+        <g transform="translate(12, 36)">
+          <rect width="246" height="60" rx="4" fill="#f1f5f9" stroke="#16a34a"/>
+          <text x="10" y="20" class="f-mono" font-size="10.5px" fill="#64748b">// Searches input for "AAAA":</text>
+          <text x="10" y="42" class="f-mono" font-size="11.5px" font-weight="900" fill="#16a34a">Replaces with: "GIF8"</text>
+        </g>
+        <text x="135" y="120" class="f-sans" font-size="11px" font-weight="900" fill="#16a34a" text-anchor="middle">ROADBLOCK BYPASSED (Match Found)</text>
+        <text x="135" y="138" class="meta-txt" text-anchor="middle">Input mutated in 1 execution!</text>
+      </g>
+    </g>
+
+    <!-- CALLOUTS BOTTOM -->
+    <g transform="translate(24, 215)">
+      <g transform="translate(0, 0)">
+        <rect width="430" height="135" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#0284c7">WHY TRADITIONAL MUTATION FAILS:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Parsers guard code with magic headers, tokens, &amp; CRCs.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Guessing 4 bytes (<tspan font-family="monospace">2³²</tspan>) requires years of brute force.</text>
+        <text x="16" y="84" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Guessing 8 bytes (<tspan font-family="monospace">2⁶⁴</tspan>) is statistically impossible.</text>
+        <text x="16" y="108" class="f-sans" font-size="11px" fill="#dc2626">Result: Fuzzer starves at parser entry without Cmplog.</text>
+      </g>
+
+      <g transform="translate(450, 0)">
+        <rect width="430" height="135" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#16a34a">THE REDQUEEN INNOVATION (NO SMT SOLVER!):</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Logs CPU comparison operands against seed input bytes.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">&#8226; When <tspan font-family="monospace">arg1</tspan> matches input, it patches with <tspan font-family="monospace">arg2</tspan> directly.</text>
+        <text x="16" y="84" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Zero heavy symbolic execution or SAT solver math needed.</text>
+        <text x="16" y="108" class="f-sans" font-size="11px" font-weight="800" fill="#16a34a">Native execution speeds while solving magic roadblocks.</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

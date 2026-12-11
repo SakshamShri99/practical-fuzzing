@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrPurple" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrGray" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .sec-hdr { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+    .box-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11.5px; fill: #475569; }
+    .box-code { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; fill: #1e293b; }
+    .lbl { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11px; font-weight: 600; fill: #64748b; }
+    .flow-lbl { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 10.5px; font-weight: 700; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11.5px; font-weight: 500; fill: #94a3b8; }
+  </style>
+
+  <!-- Canvas Background -->
+  <rect width="1000" height="600" fill="#f8fafc" rx="8"/>
+  <rect width="1000" height="600" fill="none" stroke="#e2e8f0" stroke-width="1" rx="8"/>
+
+  <!-- Diagram Title Header -->
+  <g transform="translate(32, 22)">
+    <text x="0" y="0" font-family="Inter, system-ui, sans-serif" font-size="18px" font-weight="800" fill="#0f172a">Userland vs. Linux Kernel Fuzzing Architecture</text>
+    <text x="0" y="20" font-family="Inter, system-ui, sans-serif" font-size="12.5px" fill="#475569">Contrasting Ring 3 process-level mutation with Ring 0 stateful system call fuzzing via Syzkaller &amp; KCOV</text>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- SECTION 1: USERLAND FUZZING (RING 3)                                     -->
+  <!-- ========================================================================= -->
+  <g transform="translate(32, 70)">
+    <!-- Container Box -->
+    <rect width="936" height="215" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+    
+    <!-- Section Header Tag -->
+    <rect x="0" y="0" width="936" height="30" rx="6" fill="#f1f5f9"/>
+    <line x1="0" y1="30" x2="936" y2="30" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="16" y="20" fill="#0284c7" class="sec-hdr">Userland Fuzzing: Process-Level Byte Mutation (Ring 3)</text>
+    <text x="920" y="20" text-anchor="end" fill="#64748b" font-size="11px" class="f-mono">Isolated VM: 0x000000000000 - 0x7fffffffffff</text>
+
+    <!-- Block 1: AFL++ Fuzzing Engine -->
+    <g transform="translate(16, 46)">
+      <rect width="210" height="150" rx="6" fill="#f8fafc" stroke="#0284c7" stroke-width="1"/>
+      <text x="14" y="24" class="box-title" fill="#0284c7">AFL++ Fuzzer</text>
+      <text x="14" y="42" class="box-sub">• Input Queue (Raw byte files)</text>
+      <text x="14" y="58" class="box-sub">• Deterministic &amp; Havoc Mutators</text>
+      <line x1="14" y1="68" x2="196" y2="68" stroke="#e2e8f0" stroke-width="1"/>
+      <text x="14" y="84" class="lbl">Shared Memory Bitmap:</text>
+      <rect x="14" y="92" width="182" height="24" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="22" y="108" class="box-code" fill="#0369a1">__afl_area_ptr (64 KB)</text>
+      <text x="14" y="132" class="box-sub" fill="#15803d">✓ Sub-millisecond iterations</text>
+    </g>
+
+    <!-- Arrow 1 -> 2: Mutated Byte Stream -->
+    <line x1="226" y1="120" x2="282" y2="120" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrCyan)"/>
+    <text x="254" y="112" text-anchor="middle" fill="#0284c7" class="flow-lbl">stdin / file</text>
+
+    <!-- Block 2: Target Process (Ring 3 Userland) -->
+    <g transform="translate(286, 46)">
+      <rect width="360" height="150" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="16" y="24" class="box-title">Target Process (e.g. readpng, tcpdump)</text>
+      <text x="16" y="42" class="box-sub">Unprivileged execution context sandboxed by hardware MMU</text>
+      
+      <!-- Sub-box: Parser & Instrumentation -->
+      <g transform="translate(16, 54)">
+        <rect width="328" height="80" rx="4" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+        <text x="12" y="20" class="box-code" fill="#0f172a">parse_input(data, len) {</text>
+        <text x="28" y="38" class="box-code" fill="#64748b">// Trampoline injected at basic block:</text>
+        <text x="28" y="54" class="box-code" fill="#b45309">__afl_maybe_log(cur_location);</text>
+        <text x="12" y="70" class="box-code" fill="#0f172a">}</text>
+      </g>
+    </g>
+
+    <!-- Arrow 2 -> 3: Coverage & Crash signals -->
+    <line x1="646" y1="95" x2="702" y2="95" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+    <text x="674" y="87" text-anchor="middle" fill="#16a34a" class="flow-lbl">Edge Bitmap</text>
+
+    <line x1="646" y1="145" x2="702" y2="145" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arrRed)"/>
+    <text x="674" y="137" text-anchor="middle" fill="#dc2626" class="flow-lbl">SIGSEGV</text>
+
+    <!-- Block 3: Fault Handling & Recovery -->
+    <g transform="translate(706, 46)">
+      <rect width="214" height="150" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="14" y="24" class="box-title">Crash Containment</text>
+      <text x="14" y="44" class="box-sub">• Fault: <tspan fill="#dc2626" font-weight="700">SIGSEGV / SIGABRT</tspan></text>
+      <text x="14" y="60" class="box-sub">• Target process killed by kernel</text>
+      <text x="14" y="76" class="box-sub">• Host OS completely untouched</text>
+      <line x1="14" y1="86" x2="200" y2="86" stroke="#e2e8f0" stroke-width="1"/>
+      <text x="14" y="104" class="lbl">Recovery Mechanism:</text>
+      <text x="14" y="120" class="box-sub">waitpid() &amp; copy-on-write fork()</text>
+      <text x="14" y="136" class="box-code" fill="#15803d">&lt; 1 ms  (1,000-10,000+ exec/s)</text>
+    </g>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- PRIVILEGE SEPARATION DIVIDER LINE                                         -->
+  <!-- ========================================================================= -->
+  <g transform="translate(32, 298)">
+    <line x1="0" y1="0" x2="936" y2="0" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6,4"/>
+    <rect x="360" y="-10" width="216" height="20" rx="4" fill="#ffffff" stroke="#d97706" stroke-width="1"/>
+    <text x="468" y="4" text-anchor="middle" fill="#d97706" font-size="10.5px" font-weight="800" class="f-sans" letter-spacing="0.05em">HARDWARE PRIVILEGE BOUNDARY (syscall)</text>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- SECTION 2: KERNEL FUZZING (RING 0)                                       -->
+  <!-- ========================================================================= -->
+  <g transform="translate(32, 316)">
+    <!-- Container Box -->
+    <rect width="936" height="245" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+    
+    <!-- Section Header Tag -->
+    <rect x="0" y="0" width="936" height="30" rx="6" fill="#f1f5f9"/>
+    <line x1="0" y1="30" x2="936" y2="30" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="16" y="20" fill="#7c3aed" class="sec-hdr">Linux Kernel Fuzzing: Stateful Syscall Fuzzing in Isolated VMs (Ring 0)</text>
+    <text x="920" y="20" text-anchor="end" fill="#64748b" font-size="11px" class="f-mono">Supervisor Space: 0xffff800000000000+</text>
+
+    <!-- Block 1: Host Orchestrator (syz-manager) -->
+    <g transform="translate(16, 46)">
+      <rect width="210" height="184" rx="6" fill="#f8fafc" stroke="#7c3aed" stroke-width="1"/>
+      <text x="14" y="24" class="box-title" fill="#7c3aed">Host: syz-manager</text>
+      <text x="14" y="42" class="box-sub">• Syzlang Grammar Engine</text>
+      <text x="14" y="58" class="box-sub">• Corpus &amp; Crash Database</text>
+      <text x="14" y="74" class="box-sub">• QEMU VM Fleet Supervisor</text>
+      <line x1="14" y1="84" x2="196" y2="84" stroke="#e2e8f0" stroke-width="1"/>
+      <text x="14" y="100" class="lbl">Syzlang Syscall Grammar:</text>
+      <rect x="14" y="108" width="182" height="42" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="22" y="124" class="box-code" fill="#6d28d9">socket(domain, type) fd</text>
+      <text x="22" y="140" class="box-code" fill="#6d28d9">bind(fd, ptr[in, addr])</text>
+      <text x="14" y="168" class="box-sub">• Generates valid syscall flows</text>
+    </g>
+
+    <!-- Arrow Host -> Guest VM -->
+    <line x1="226" y1="130" x2="282" y2="130" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arrPurple)"/>
+    <text x="254" y="122" text-anchor="middle" fill="#7c3aed" class="flow-lbl">SSH / RPC</text>
+
+    <!-- Block 2: Isolated Virtual Machine (QEMU / KVM) -->
+    <g transform="translate(286, 46)">
+      <rect width="360" height="184" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+      
+      <!-- VM Header Line -->
+      <rect width="360" height="26" rx="6" fill="#fef3c7"/>
+      <text x="14" y="18" class="box-title" fill="#92400e" font-size="12.5px">Guest Virtual Machine (QEMU / KVM Instance)</text>
+
+      <!-- Inside VM: syz-executor (User Mode in Guest) -->
+      <g transform="translate(14, 34)">
+        <rect width="332" height="52" rx="4" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+        <text x="10" y="18" class="box-title" font-size="12px" fill="#0284c7">syz-executor (Ring 3 inside Guest)</text>
+        <text x="10" y="36" class="box-code" fill="#64748b">fd = socket(...); ioctl(fd, cmd, &amp;arg);</text>
+      </g>
+
+      <!-- Arrow: syscall transition -->
+      <line x1="180" y1="88" x2="180" y2="104" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arrPurple)"/>
+      <text x="195" y="98" fill="#7c3aed" font-size="10px" class="f-mono">syscall()</text>
+
+      <!-- Inside VM: Linux Kernel Subsystems (Ring 0) -->
+      <g transform="translate(14, 108)">
+        <rect width="332" height="66" rx="4" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1"/>
+        <text x="10" y="18" class="box-title" font-size="12px" fill="#5b21b6">Linux Kernel Subsystems (Ring 0)</text>
+        <text x="10" y="34" class="box-sub">net/ (TCP/IP, Netlink) • drivers/ (ioctl) • fs/ • eBPF</text>
+        <text x="10" y="52" class="box-code" fill="#15803d">KCOV (/sys/kernel/debug/kcov)  |  KASAN</text>
+      </g>
+    </g>
+
+    <!-- Arrow VM -> Crash/Feedback -->
+    <line x1="646" y1="105" x2="702" y2="105" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+    <text x="674" y="97" text-anchor="middle" fill="#16a34a" class="flow-lbl">KCOV mmap</text>
+
+    <line x1="646" y1="165" x2="702" y2="165" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arrRed)"/>
+    <text x="674" y="157" text-anchor="middle" fill="#dc2626" class="flow-lbl">Kernel Panic</text>
+
+    <!-- Block 3: Kernel Fault & VM Reboot -->
+    <g transform="translate(706, 46)">
+      <rect width="214" height="184" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="14" y="24" class="box-title">Crash &amp; Recovery</text>
+      <text x="14" y="44" class="box-sub">• Fault: <tspan fill="#dc2626" font-weight="700">Kernel Panic / KASAN</tspan></text>
+      <text x="14" y="60" class="box-sub">• Entire VM crashes and halts</text>
+      <text x="14" y="76" class="box-sub">• Host protected by QEMU sandbox</text>
+      <line x1="14" y1="88" x2="200" y2="88" stroke="#e2e8f0" stroke-width="1"/>
+      <text x="14" y="106" class="lbl">Automated Triaging &amp; Reboot:</text>
+      <text x="14" y="122" class="box-sub">syz-repro extracts minimal C code</text>
+      <text x="14" y="138" class="box-sub">QEMU VM rebooted from disk</text>
+      <text x="14" y="156" class="box-code" fill="#b45309">3 - 10 s  (50-300 exec/s per VM)</text>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(32, 582)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition • fuzzing.in • © Hardik Shah</text>
+  </g>
+</svg>

@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 530" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#4f46e5"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11px; font-weight: 700; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11px; fill: #475569; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #475569; }
+  </style>
+
+  <!-- Container Canvas -->
+  <rect width="1000" height="530" fill="#ffffff" rx="10"/>
+  <rect width="1000" height="530" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section -->
+  <g transform="translate(30, 24)">
+    <text x="0" y="20" class="t-title">Core Anatomy of a Fuzzing Harness: The 4-Phase Lifecycle</text>
+    <text x="0" y="40" class="t-sub">The essential architectural pipeline bridging raw mutated bytes into targeted C/C++ library APIs</text>
+  </g>
+
+  <!-- 4-PHASE CARDS CONTAINER -->
+  <g transform="translate(30, 82)">
+
+    <!-- ==================== PHASE 1: INPUT INGESTION ==================== -->
+    <g transform="translate(0, 0)">
+      <rect width="220" height="325" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.2"/>
+      <rect width="220" height="26" rx="8" fill="#0284c7"/>
+      <text x="110" y="17" class="card-h" fill="#ffffff" text-anchor="middle">1. INPUT INGESTION</text>
+
+      <g transform="translate(10, 36)">
+        <text x="0" y="12" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Receive Raw Testcase</text>
+        <text x="0" y="28" class="meta-txt">• Zero-copy shared memory</text>
+        <text x="0" y="44" class="meta-txt">• In-memory byte buffer</text>
+        <text x="0" y="60" class="meta-txt">• CLI file path / stdin</text>
+
+        <!-- Code Box -->
+        <rect x="0" y="72" width="200" height="142" rx="6" fill="#ffffff" stroke="#bae6fd"/>
+        <text x="8" y="90" class="f-mono" font-size="9px" font-weight="700" fill="#0369a1">// Ingest from AFL++ / LibFuzzer</text>
+        <text x="8" y="106" class="f-mono" font-size="9px" fill="#64748b">#ifdef __AFL_FUZZ_TESTCASE_BUF</text>
+        <text x="8" y="122" class="f-mono" font-size="9px" fill="#0f172a">  const uint8_t *buf =</text>
+        <text x="8" y="136" class="f-mono" font-size="9px" fill="#0284c7">    __AFL_FUZZ_TESTCASE_BUF;</text>
+        <text x="8" y="152" class="f-mono" font-size="9px" fill="#0f172a">  size_t len =</text>
+        <text x="8" y="166" class="f-mono" font-size="9px" fill="#0284c7">    __AFL_FUZZ_TESTCASE_LEN;</text>
+        <text x="8" y="182" class="f-mono" font-size="9px" fill="#64748b">#endif</text>
+        <text x="8" y="198" class="f-mono" font-size="9px" fill="#64748b">// Zero disk I/O latency</text>
+
+        <!-- Bottom Status Badge -->
+        <rect x="0" y="224" width="200" height="28" rx="6" fill="#e0f2fe"/>
+        <text x="100" y="242" class="f-mono" font-size="9.5px" font-weight="700" fill="#0284c7" text-anchor="middle">⚡ Raw Bytes Ingested</text>
+      </g>
+    </g>
+
+    <!-- Connector Arrow 1 -> 2 -->
+    <path d="M 220 180 L 238 180" stroke="#0284c7" stroke-width="2" marker-end="url(#arrCyan)"/>
+
+    <!-- ==================== PHASE 2: VALIDATION & GUARDRAILS ==================== -->
+    <g transform="translate(240, 0)">
+      <rect width="220" height="325" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+      <rect width="220" height="26" rx="8" fill="#d97706"/>
+      <text x="110" y="17" class="card-h" fill="#ffffff" text-anchor="middle">2. INPUT GUARDRAILS</text>
+
+      <g transform="translate(10, 36)">
+        <text x="0" y="12" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Sanity &amp; Bounds Checks</text>
+        <text x="0" y="28" class="meta-txt">• Length clamp (min / max)</text>
+        <text x="0" y="44" class="meta-txt">• Magic header verification</text>
+        <text x="0" y="60" class="meta-txt">• Reject tiny degenerate inputs</text>
+
+        <!-- Code Box -->
+        <rect x="0" y="72" width="200" height="142" rx="6" fill="#ffffff" stroke="#fde68a"/>
+        <text x="8" y="90" class="f-mono" font-size="9px" font-weight="700" fill="#b45309">// Guard against edge anomalies</text>
+        <text x="8" y="106" class="f-mono" font-size="9px" fill="#0f172a">if (len &lt; 4 || len &gt; 1048576)</text>
+        <text x="8" y="122" class="f-mono" font-size="9px" fill="#dc2626">    return 0; // Drop input</text>
+        <text x="8" y="138" class="f-mono" font-size="9px" fill="#64748b">// Verify magic signature</text>
+        <text x="8" y="154" class="f-mono" font-size="9px" fill="#0f172a">if (memcmp(buf, "IMG", 3) != 0)</text>
+        <text x="8" y="170" class="f-mono" font-size="9px" fill="#dc2626">    return 0; // Skip invalid</text>
+        <text x="8" y="186" class="f-mono" font-size="9px" fill="#64748b">// Fast reject saves CPU cycles</text>
+        <text x="8" y="200" class="f-mono" font-size="9px" fill="#64748b">// Prevents bogus OOM hangs</text>
+
+        <!-- Bottom Status Badge -->
+        <rect x="0" y="224" width="200" height="28" rx="6" fill="#fef3c7"/>
+        <text x="100" y="242" class="f-mono" font-size="9.5px" font-weight="700" fill="#b45309" text-anchor="middle">🛡️ Boundary Filter Passed</text>
+      </g>
+    </g>
+
+    <!-- Connector Arrow 2 -> 3 -->
+    <path d="M 460 180 L 478 180" stroke="#d97706" stroke-width="2" marker-end="url(#arrAmber)"/>
+
+    <!-- ==================== PHASE 3: TARGET API INVOCATION ==================== -->
+    <g transform="translate(480, 0)">
+      <rect width="220" height="325" rx="8" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.2"/>
+      <rect width="220" height="26" rx="8" fill="#4f46e5"/>
+      <text x="110" y="17" class="card-h" fill="#ffffff" text-anchor="middle">3. TARGET API EXECUTION</text>
+
+      <g transform="translate(10, 36)">
+        <text x="0" y="12" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Deep Parser Invocation</text>
+        <text x="0" y="28" class="meta-txt">• Initialize parser context</text>
+        <text x="0" y="44" class="meta-txt">• Feed payload to target API</text>
+        <text x="0" y="60" class="meta-txt">• Monitored by ASan / UBSan</text>
+
+        <!-- Code Box -->
+        <rect x="0" y="72" width="200" height="142" rx="6" fill="#ffffff" stroke="#c7d2fe"/>
+        <text x="8" y="90" class="f-mono" font-size="9px" font-weight="700" fill="#4338ca">// Initialize target context</text>
+        <text x="8" y="106" class="f-mono" font-size="9px" fill="#0f172a">Context *ctx = InitContext();</text>
+        <text x="8" y="122" class="f-mono" font-size="9px" fill="#64748b">// Invoke vulnerable parser</text>
+        <text x="8" y="138" class="f-mono" font-size="9px" fill="#4f46e5">int res = ProcessImage(</text>
+        <text x="8" y="154" class="f-mono" font-size="9px" fill="#0f172a">    ctx, (char*)buf, len);</text>
+        <text x="8" y="170" class="f-mono" font-size="9px" fill="#64748b">// Sanitizer monitors bounds:</text>
+        <text x="8" y="186" class="f-mono" font-size="9px" fill="#e11d48">// Heap/Stack OOB, UAF, SIGSEGV</text>
+        <text x="8" y="200" class="f-mono" font-size="9px" fill="#64748b">// Bitmap records edge coverage</text>
+
+        <!-- Bottom Status Badge -->
+        <rect x="0" y="224" width="200" height="28" rx="6" fill="#e0e7ff"/>
+        <text x="100" y="242" class="f-mono" font-size="9.5px" font-weight="700" fill="#4338ca" text-anchor="middle">🎯 API Exercised &amp; Traced</text>
+      </g>
+    </g>
+
+    <!-- Connector Arrow 3 -> 4 -->
+    <path d="M 700 180 L 718 180" stroke="#4f46e5" stroke-width="2" marker-end="url(#arrIndigo)"/>
+
+    <!-- ==================== PHASE 4: CLEANUP & STATE RESET ==================== -->
+    <g transform="translate(720, 0)">
+      <rect width="220" height="325" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.2"/>
+      <rect width="220" height="26" rx="8" fill="#059669"/>
+      <text x="110" y="17" class="card-h" fill="#ffffff" text-anchor="middle">4. CLEANUP &amp; STATE RESET</text>
+
+      <g transform="translate(10, 36)">
+        <text x="0" y="12" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">State &amp; Memory Teardown</text>
+        <text x="0" y="28" class="meta-txt">• Free dynamic buffers / structs</text>
+        <text x="0" y="44" class="meta-txt">• Close open file descriptors</text>
+        <text x="0" y="60" class="meta-txt">• Reset static / global state</text>
+
+        <!-- Code Box -->
+        <rect x="0" y="72" width="200" height="142" rx="6" fill="#ffffff" stroke="#a7f3d0"/>
+        <text x="8" y="90" class="f-mono" font-size="9px" font-weight="700" fill="#047857">// Prevent persistent memory leaks</text>
+        <text x="8" y="106" class="f-mono" font-size="9px" fill="#0f172a">FreeContext(ctx);</text>
+        <text x="8" y="122" class="f-mono" font-size="9px" fill="#0f172a">ctx = NULL;</text>
+        <text x="8" y="138" class="f-mono" font-size="9px" fill="#64748b">// Flush pending stream data</text>
+        <text x="8" y="154" class="f-mono" font-size="9px" fill="#0f172a">ResetGlobalState();</text>
+        <text x="8" y="170" class="f-mono" font-size="9px" fill="#64748b">// Essential for persistent mode:</text>
+        <text x="8" y="186" class="f-mono" font-size="9px" fill="#059669">// Uncollected RAM kills campaign</text>
+        <text x="8" y="200" class="f-mono" font-size="9px" fill="#64748b">// Ready for next loop iteration</text>
+
+        <!-- Bottom Status Badge -->
+        <rect x="0" y="224" width="200" height="28" rx="6" fill="#d1fae5"/>
+        <text x="100" y="242" class="f-mono" font-size="9.5px" font-weight="700" fill="#047857" text-anchor="middle">🔄 Zero-Leak State Reset</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Persistent Loop Conduit (Return Flow) -->
+  <path d="M 830 415 C 830 472, 140 472, 140 415" fill="none" stroke="#059669" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrGreen)"/>
+
+  <!-- Persistent Loop Banner -->
+  <g transform="translate(230, 442)">
+    <rect width="540" height="26" rx="13" fill="#ecfdf5" stroke="#059669" stroke-width="1.2"/>
+    <text x="270" y="17" class="f-mono" font-size="10.5px" font-weight="800" fill="#047857" text-anchor="middle">&#8592; while (__AFL_LOOP(10000)) PERSISTENT IN-MEMORY CYCLE (10x–30x SPEEDUP) &#8592;</text>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(30, 510)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="940" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

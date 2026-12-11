@@ -1,0 +1,926 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>What makes a good fuzzing harness · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">CORE PRACTICE</span><p class="lesson-number">CHAPTER 04 / 10</p><details class="chapter-toc" open><summary>In this chapter · 10 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-28">Persistent Mode</a><a href="#section-29" class="toc-exercise">Worked example 4</a><a href="#section-30">Example 4 walkthrough</a><a href="#section-31">Writing Fuzzing Harnesses: Principles, Patterns &amp; Architecture</a><a href="#section-32">Parallel Fuzzing on Multi-Core Systems</a><a href="#section-33" class="toc-exercise">Worked example 5</a><a href="#section-34">Example 5 walkthrough</a><a href="#section-35">Using Shared Memory Mode</a><a href="#section-36" class="toc-exercise">Worked example 6</a><a href="#section-37">Example 6 walkthrough</a><a href="#worked-notes-4">Additional worked explanations</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Harness engineering</div><h1>What makes a good fuzzing harness</h1><p class="reader-lede">I learned that the harness often matters as much as the engine. This chapter explains how a wrapper exposes a useful API boundary, then looks at persistent execution, shared-memory input and parallel workers through the lens of correctness and state reset.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Harness patterns, ownership and per-input resource cleanup</li><li>What persistent mode changes about state and reproducibility</li><li>Shared-memory input and coordination between parallel workers</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-28"><div class="section-meta">EXPLANATION</div><h2>Persistent Mode</h2><aside class="editor-note"><strong>Persistent-mode correctness</strong><p>The shared-memory buffer pointer must be obtained after manual initialization and before the persistent loop. Read the input length on each iteration, do not retain pointers into a previous testcase, and reset target state and resources on every exit path. Compare repeated-input stability and RSS before relying on throughput.</p></aside>
+        <ul>
+<li>We fuzzed a simple program using fork server mode, but imagine if we want to fuzz a program which contains millions of lines of code or import multiple libraries.</li>
+<li>This approach is inefficient.</li>
+<li>What if we  want to fuzz part of a program say in an image parsing lib which supports multiple image file types like jpeg, gif, bmp, tiff etc but we only want to fuzz tiff files?</li>
+<li>Fork server mode instruments the entire program which is not needed.</li>
+<li>Solution: Persistent Mode.</li>
+</ul>
+<h3 id="section-28-heading-1">What is Persistent Mode?</h3>
+<p>Persistent mode fuzzes specific program parts rather than re-executing the entire binary from scratch. This is useful when you want to target specific functionality in complex software, offering massive speed improvements over the standard forkserver mode. We can insert the code we want to fuzz inside a while loop:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">while (__AFL_LOOP(1000)) {
+    // &lt;Read Input&gt;
+    // &lt;code you want to fuzz here&gt;
+}
+</code></pre></div>
+<ul>
+<li>Persistent mode reuses the same process and does not fork for each iteration.</li>
+<li>The numeric value specified inside <code>__AFL_LOOP(1000)</code> is the maximum number of iterations before restarting the process from scratch.</li>
+<li><code>__AFL_LOOP</code> is an AFL++ specific macro. You must compile with <code>afl-clang-fast</code> or <code>afl-clang-fast++</code> because it relies on an LLVM transformation pass. Classic compilers like <code>afl-gcc</code> will produce compilation errors.</li>
+<li>Useful for targeting specific modules rather than the entire binary. Example: Only fuzzing bitmap parsing code inside an image reader that supports multiple file types (BMP, JPEG, GIF, TIFF).</li>
+</ul>
+<h4 id="section-28-heading-2">Persistent Mode Workflow</h4>
+<ol type="1">
+<li>Identify the target parsing code.</li>
+<li>Add <code>while (__AFL_LOOP(1000))</code> around the identified parsing logic.</li>
+<li>Compile using <code>afl-clang-fast</code> or <code>afl-clang-fast++</code>.</li>
+<li>Fuzz the program with the standard AFL++ command line.</li>
+</ol>
+<aside class="source-note"><p> You must use `afl-clang-fast` or `afl-clang-fast++` because AFL++ relies on an LLVM pass to insert the persistent loop hooks. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-29"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 4: Persistent execution and state reset</h2>
+        <h3 id="section-29-heading-1">AFL++ Persistent Mode</h3>
+<p><strong>What this example demonstrates:</strong> Learn how to implement persistent mode (<code>__AFL_LOOP</code>) to accelerate fuzzing throughput.<br><strong>Time:</strong> 15 Minutes</p>
+<h4 id="section-29-heading-2">1. Modify imgRead.c for Persistent Mode</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);            
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		//if(strcmp(img.header,&#34;IMG&#34;)==0)
+		//{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+			//do not assume portable signed wraparound
+			//will cause very large/small memory allocation.
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+
+			//heap buffer overflow
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+			//double free	
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				//use after free
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			//integer underflow 0-1=-1
+			//negative so will cause very large memory allocation
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+
+			//heap buffer overflow
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			//divide by zero
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			//OOBR read bytes past stack/heap buffer
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+
+			//OOBW write bytes past stack/heap buffer
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				//memory leak here
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				//stack exhaustion here
+				stack_operation();
+			}
+			else{
+				//heap exhaustion here
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+<h4 id="section-29-heading-3">2. Create a Library Harness for Damn_Vulnerable_C_lib</h4>
+<p>Given the library <code>Damn_Vulnerable_C_lib</code> (present inside <code>Damn_Vulnerable_C_Program/</code>), create a harness to call the <code>ProcessImage</code> function, compile it with persistent mode, and fuzz it.</p>
+
+
+      </section><section class="course-section solution-section" id="section-30"><div class="section-meta">WALKTHROUGH</div><h2>Example 4 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-30-heading-1">1. Changing the Program to use __AFL_LOOP</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+	
+	while (__AFL_LOOP(1000)) //this is for persistent mode.
+	{
+		fp = fopen(filename,&#34;r&#34;);            
+
+		if(fp == NULL)
+		{
+			printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+			exit(0);
+		}
+
+		while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+		{
+			//if(strcmp(img.header,&#34;IMG&#34;)==0)
+			//{
+				printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+				printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+				//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+				//do not assume portable signed wraparound
+				//will cause very large/small memory allocation.
+				int size1 = img.width + img.height;
+				char* buff1=(char*)malloc(size1);
+
+				//heap buffer overflow
+				memcpy(buff1,img.data,sizeof(img.data));
+				free(buff1);
+				//double free	
+				if (size1 % 2 == 0){
+					free(buff1);
+				}
+				else{
+					//use after free
+					if(size1 % 3 == 0){
+						buff1[0]=&#39;a&#39;;
+					}
+				}
+
+				//integer underflow 0-1=-1
+				//negative so will cause very large memory allocation
+				int size2 = img.width - img.height+100;
+				//printf(&#34;Size1:%d&#34;,size1);
+				char* buff2=(char*)malloc(size2);
+
+				//heap buffer overflow
+				memcpy(buff2,img.data,sizeof(img.data));
+
+				//divide by zero
+				int size3= img.width/img.height;
+				//printf(&#34;Size2:%d&#34;,size3);
+
+				char buff3[10];
+				char* buff4 =(char*)malloc(size3);
+				memcpy(buff4,img.data,sizeof(img.data));
+
+				//OOBR read bytes past stack/heap buffer
+				char OOBR = buff3[size3];
+				char OOBR_heap = buff4[size3];
+
+				//OOBW write bytes past stack/heap buffer
+				buff3[size3]=&#39;c&#39;;
+				buff4[size3]=&#39;c&#39;;
+
+				if(size3&gt;10){
+					//memory leak here
+					buff4=0;
+				}
+				else{
+					free(buff4);
+				}
+				int size4 = img.width * img.height;
+				if(size4 % 2 == 0){
+					//stack exhaustion here
+					stack_operation();
+				}
+				else{
+					//heap exhaustion here
+					char *buff5;
+					do{
+					buff5 = (char*)malloc(size4);
+					}while(buff5);
+				}
+				free(buff2);
+			//}
+			//else
+			//	printf(&#34;invalid header\r\n&#34;);
+		}
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+<p>Compile and fuzz it:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cc -fsanitize=address,undefined -g imgRead_per.c -o imgRead_per
+afl-fuzz -i in/ -o out_per/ -m none -- ./imgRead_per @@
+</code></pre></div>
+<p>Compare execution speeds between fork mode and persistent mode.</p>
+<p><strong>2. Writing a Harness</strong></p>
+<p>Go to <strong>Damn_Vulnerable_C_lib directory</strong>. You will find a lib, try to analyze it and write a program which will call the function prsent inside the lib file. this program will be called a harness program and is used in fuzzing multiple programs. Here is the simple code, we will see more complex example as we move forward:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &#34;imgReadlib.h&#34;
+
+int main(int argc, char **argv)
+{
+        ProcessImage(argv[1]);
+        return 0;
+}
+</code></pre></div>
+<p>Compile and fuzz it:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cc -fsanitize=address,undefined imgRead.c -o imgRead imgReadlib.o 
+afl-fuzz -i in -o out -m none -- ./imgRead @@
+</code></pre></div>
+<aside class="source-note"><p> For real-world software you need to do a bit of research to write a harness. Also to compile you need to include proper header files and library search paths like <code>-I/usr/include</code> and <code>-L/usr/lib</code>. </p>
+</aside>
+
+
+      </div></details></section><section class="course-section" id="section-31"><div class="section-meta">EXPLANATION</div><h2>Writing Fuzzing Harnesses: Principles, Patterns &amp; Architecture</h2>
+        <h3 id="section-31-heading-1">What is a Fuzzing Harness?</h3>
+<p>A <strong>fuzzing harness</strong> (also known as a <strong>fuzz target</strong>) is a specialized, lightweight program written in C/C++ (or Python, Rust, or Go) that serves as an operational bridge between a fuzzer engine (such as AFL++, LibFuzzer, or Honggfuzz) and the internal API or library functions you want to test.</p>
+<p>A harness has four primary responsibilities:</p>
+<ol type="1">
+<li><strong>Ingest raw testcases</strong> from the fuzzer (from memory buffers, shared memory, standard input, or file arguments).</li>
+<li><strong>Transform and validate input data</strong> into the exact structures, types, or pointers expected by the target function.</li>
+<li><strong>Invoke the target API directly</strong> in memory, isolating the critical parsing logic from unrelated system code.</li>
+<li><strong>Clean up state and memory</strong> after each execution so the fuzzer can immediately run the next testcase without restarting the process or leaking memory.</li>
+</ol>
+<p>In essence, a harness allows security researchers to test any internal parser, codec, or function in isolation, regardless of whether the software was originally designed with a command-line interface.</p>
+<h3 id="section-31-heading-2">Why Do We Need a Harness?</h3>
+<p>Introductory fuzzing tutorials usually demonstrate fuzzing against standalone command-line utilities:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -- ./simple_cli @@
+</code></pre></div>
+<p>In real-world security research and enterprise software audits, <strong>standalone CLI binaries rarely exist for the code that matters most</strong>:</p>
+<ul>
+<li><strong>Code Lives in Shared Libraries (No </strong><strong><code>main()</code></strong><strong> Function):</strong> The most security-critical codebases in the world—image decoders (<strong>libpng</strong>, <strong>libtiff</strong>, <strong>libgd</strong>), cryptographic suites (<strong>OpenSSL</strong>, <strong>mbedTLS</strong>), multimedia codecs (<strong>FFmpeg</strong>), compression engines (<strong>zlib</strong>, <strong>liblzma</strong>), and antivirus engines (<strong>libclamav</strong>)—are delivered as compiled shared (<strong>.so</strong> / <strong>.dll</strong>) or static (<strong>.a</strong>) libraries. They do not have an executable entrypoint. Without writing a harness, they cannot be fuzzed at all.</li>
+<li><strong>Bypassing Massive Startup Bloat (10x–100x Speedup):</strong> Complex production applications (e.g., PDF readers, web browsers, office productivity suites) spend <strong>95%+ of their execution time</strong> initializing GUI frameworks, authenticating user licenses, parsing configuration files, and spawning background threads before ever reaching the parsing logic. Fuzzing the full executable yields a sluggish 10–50 executions per second. A targeted harness bypasses all startup overhead, driving the vulnerable parser directly at <strong>2,000 to 10,000+ executions per second</strong>.</li>
+<li><strong>Decoupling Network Daemons &amp; Event Loops:</strong> Fuzzing network servers (DNS servers, HTTP daemons, VPN gateways, proprietary IoT services) over real sockets (<code>socket()</code>, <code>bind()</code>, <code>accept()</code>, <code>recv()</code>) is notoriously slow, fragile, and nondeterministic due to network timeouts and TCP handshakes. A harness decouples the protocol parsing logic from the socket layer, feeding mutated network packets directly into the parsing function in memory.</li>
+<li><strong>Isolating Specific Attack Surfaces:</strong> Real-world applications contain complex state machines. A harness lets you pinpoint and stress-test a single high-risk function (e.g., an untrusted ASN.1 certificate parser, an RPC handler, or an archive unpacker) without having to satisfy full end-to-end application state.</li>
+<li><strong>Enabling Persistent In-Memory Fuzzing:</strong> High-performance fuzzers achieve maximum speed by executing thousands of testcases within a single long-lived process (<code>while (__AFL_LOOP(10000))</code> in AFL++ or <code>LLVMFuzzerTestOneInput</code> in LibFuzzer). A harness controls the lifecycle of each iteration and guarantees state resets without incurring the heavy OS cost of <code>fork()</code> and <code>execve()</code>.</li>
+</ul>
+<h3 id="section-31-heading-3">Why Writing Good Harnesses is a Niche Skill in Fuzzing</h3>
+<p>Anyone can run a fuzzer against a pre-packaged command-line tool. But writing a production-grade harness requires combining software reverse engineering, C/C++ systems programming, and vulnerability research:</p>
+<ul>
+<li><strong>State Contamination &amp; False Positives:</strong> If a harness fails to completely reset static variables or internal library contexts between iterations, testcase #50 might crash only because of leftover state from testcase #12. Writing a harness that remains strictly deterministic across 100,000 in-memory executions is an art.</li>
+<li><strong>Memory Leak Elimination:</strong> In persistent mode (&gt;5,000 execs/sec), leaking even 64 bytes per run will consume gigabytes of RAM in minutes, causing Out-Of-Memory (OOM) crashes and killing the campaign.</li>
+<li><strong>Bypassing Checksums &amp; Anti-Fuzzing Logic:</strong> Real-world formats often embed CRC32, Adler32, or cryptographic signatures. If the harness doesn&#39;t intelligently patch or recalculate these checksums, the fuzzer gets blocked at the outer validation gate and fails to reach deep code paths.</li>
+</ul>
+<p>Mastering harness development transforms you from someone who merely runs tools into a vulnerability researcher capable of auditing proprietary protocols, closed-source firmware, and complex enterprise software.</p>
+<h3 id="section-31-heading-4">Core Anatomy of a Fuzzing Harness</h3>
+<p>Every production-grade harness follows a 4-phase lifecycle:</p>
+<p><img src="img/c1621a14f572c44e_light.svg" alt="Core Anatomy of a Fuzzing Harness" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Core Anatomy of a Fuzzing Harness" width="1000" height="530"></p>
+<ol type="1">
+<li><strong>Input Ingestion:</strong> Receive fuzzer inputs via file path (<strong>argv[1]</strong>), standard input (<strong>stdin</strong>), or directly from memory (*<em>const uint8_t Data, size_t Size</em>).</li>
+<li><strong>Validation &amp; Guardrails:</strong> Enforce minimum or maximum length constraints to reject malformed testcases before invoking expensive functions.</li>
+<li><strong>Target API Invocation:</strong> Instantiate required structs, initialize library contexts, and invoke the target function.</li>
+<li><strong>Cleanup &amp; State Reset:</strong> Free all allocated memory and reset static variables. In persistent mode, unhandled memory leaks will exhaust RAM and terminate the fuzzing campaign prematurely.</li>
+</ol>
+<h3 id="section-31-heading-5">Eight harness patterns and where they fit</h3>
+<p>The workshop introduced eight harness patterns. They are useful ways to think about adapting different kinds of APIs:</p>
+<div class="table-scroll"><table>
+<tr><td colspan="1" rowspan="1"><p>Pattern</p>
+</td><td colspan="1" rowspan="1"><p>Description</p>
+</td><td colspan="1" rowspan="1"><p>Workshop Lab</p>
+</td><td colspan="1" rowspan="1"><p>Key Mechanism</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>1. CLI Library Wrapper</strong></p>
+</td><td colspan="1" rowspan="1"><p>Simple bridge linking a static/shared library into a standalone binary.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 4</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>ProcessImage(argv[1])</code> linking <strong>imgReadlib.o</strong></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>2. Persistent Mode Harness</strong></p>
+</td><td colspan="1" rowspan="1"><p>In-memory loop eliminating process fork overhead (10x–30x speedup).</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 4</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>while (__AFL_LOOP(10000)) { ... }</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>3. Shared Memory Harness</strong></p>
+</td><td colspan="1" rowspan="1"><p>Directly reads testcases from AFL++&#39;s shared memory bitmap buffer (zero disk I/O, &gt;5,000 execs/sec).</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 6</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>__AFL_FUZZ_INIT()</code>, <code>__AFL_FUZZ_TESTCASE_BUF</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>4. Multi-Format Conversion Harness</strong></p>
+</td><td colspan="1" rowspan="1"><p>Ingests one complex data format and converts it using target APIs to stress internal decoders.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 15</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>gdImageCreateFromTiff()</code> converting TIFF to PNG in <strong>libgd</strong></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>5. ClamAV Engine In-Memory Harness</strong></p>
+</td><td colspan="1" rowspan="1"><p>Initializes complex antivirus scanning engines once and scans in-memory buffers persistently.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 16</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>cl_init()</code>, <code>cl_scandesc()</code> with custom descriptors</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>6. LibFuzzer In-Process Target</strong></p>
+</td><td colspan="1" rowspan="1"><p>Function-level in-process fuzzer without a <code>main()</code> entrypoint.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 17 &amp; 18</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>7. Dynamic Symbol Hooking Harness</strong></p>
+</td><td colspan="1" rowspan="1"><p>Intercepts dynamic library calls using <code>LD_PRELOAD</code> to decouple network sockets and bypass anti-fuzzing checks.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 20</strong></p>
+</td><td colspan="1" rowspan="1"><p><code>dlsym(RTLD_NEXT, &quot;read&quot;)</code>, preeny <strong>desock.so</strong></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>8. AI-Generated Polyglot Harness</strong></p>
+</td><td colspan="1" rowspan="1"><p>Automated synthesis of harnesses from C headers and Python APIs using LLMs.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Exercise 22</strong></p>
+</td><td colspan="1" rowspan="1"><p>LLM AST parsing + Python Atheris / LibFuzzer</p>
+</td></tr>
+</table></div>
+<h3 id="section-31-heading-6">Step-by-Step Methodology: Harnessing an Unknown Library</h3>
+<p>When tasked with fuzzing a library without a standalone binary, use this proven workflow:</p>
+<h4 id="section-31-heading-7">Step 1: Inspect Exported Symbols &amp; Header Files</h4>
+<p>Analyze the library binary (<strong>.a</strong>, <strong>.so</strong>, or <strong>.o</strong>) using <strong>nm</strong> or <strong>readelf</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">nm -D libtarget.so | grep &#34; T &#34;
+# Or for static objects:
+nm libtarget.a
+</code></pre></div>
+<p>Inspect the header files (<strong>target.h</strong>) to identify functions that accept user-controlled data (file paths, byte buffers, lengths, or stream pointers).</p>
+<h4 id="section-31-heading-8">Step 2: Write the Minimal Harness</h4>
+<p>Construct a harness that calls the target function:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &#34;target.h&#34;
+
+int main(int argc, char **argv) {
+    if (argc &lt; 2) {
+        fprintf(stderr, &#34;Usage: %s &lt;input_file&gt;\n&#34;, argv[0]);
+        return 1;
+    }
+    
+    // One-time initialization outside processing loop
+    target_init();
+    
+    // Feed fuzzer testcase
+    target_parse_file(argv[1]);
+    
+    // Clean up resources
+    target_cleanup();
+    return 0;
+}
+</code></pre></div>
+<h4 id="section-31-heading-9">Step 3: Compile with Sanitizers &amp; AFL++ Wrapper</h4>
+<p>Link the harness with the library while enabling AddressSanitizer (ASAN) and UndefinedBehaviorSanitizer (UBSAN):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-clang-fast -fsanitize=address,undefined -g harness.c -o harness -L. -ltarget
+</code></pre></div>
+<h4 id="section-31-heading-10">Step 4: Validate Before Fuzzing</h4>
+<p>Always verify your harness manually with a valid input seed before launching the fuzzer:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./harness in/seed.bin
+echo $?
+</code></pre></div>
+<p>Ensure it returns exit code 0 on valid inputs without hanging or leaking unbounded memory.</p>
+<h3 id="section-31-heading-11">Critical Pitfalls in Harness Engineering</h3>
+<aside class="source-note"><p><strong>Pitfall 1: Memory Leaks in Persistent Loops<br></strong> In standard fork-mode fuzzing, process memory is discarded at exit. In persistent mode (<code>__AFL_LOOP</code>), any buffer allocated in the loop that is not freed accumulates across thousands of iterations. Within seconds, the target will crash with an out-of-memory error. Always pair allocations with frees or invoke the target&#39;s reset function inside the loop. </p>
+</aside>
+<aside class="source-note"><p><strong>Pitfall 2: Premature Process Termination (</strong><strong><code>exit()</code></strong><strong>)<br></strong> If the target API calls <code>exit(0)</code> or <code>abort()</code> on invalid syntax, it defeats the persistent loop and forces AFL++ to restart the forkserver. When possible, replace <code>exit()</code> in the target with a return code, or use function hooking to intercept <code>exit()</code>. </p>
+</aside>
+<aside class="source-note"><p><strong>Pro Tip: Minimizing State &amp; Reset Overhead<br></strong> Move one-time initialization (such as loading configuration tables, initializing cryptographic context pools, or compiling regexes) <strong>outside</strong> the persistent loop. Keep only the data processing logic <strong>inside</strong> the loop. This maximizes your fuzzing throughput to thousands of executions per second. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-32"><div class="section-meta">EXPLANATION</div><h2>Parallel Fuzzing on Multi-Core Systems</h2>
+        <h3 id="section-32-heading-1">Multi-Core Parallel Fuzzing Architecture</h3>
+<p>AFL++ supports distributed multi-core scaling by executing multiple fuzzer instances simultaneously in <strong>Master</strong> (<code>-M</code>) and <strong>Secondary</strong> (<code>-S</code>) modes. This maximizes CPU utilization across all host cores, periodically synchronizes discovered code coverage paths across instances, and significantly shortens time-to-crash.</p>
+<h3 id="section-32-heading-2">Checking Available CPU Cores</h3>
+<p>Before scaling across cores, verify preemption and available hardware threads using <code>afl-gotcpu</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ afl-gotcpu
+afl-gotcpu++4.03a by Michal Zalewski
+[*] Measuring per-core preemption rate (this will take 1.00 sec)...
+    Core #0: CAUTION (114%)
+    Core #1: AVAILABLE (99%)
+    Core #2: AVAILABLE (103%)
+    Core #6: AVAILABLE (109%)
+    Core #3: AVAILABLE (100%)
+    Core #7: AVAILABLE (105%)
+    Core #5: AVAILABLE (102%)
+    Core #4: AVAILABLE (106%)
+
+&gt;&gt;&gt; PASS: You can run more processes on 7 to 8 cores. &lt;&lt;&lt;
+</code></pre></div>
+<p>Because this system has 8 logical CPU cores, we can deploy up to 8 parallel AFL++ instances.</p>
+<h3 id="section-32-heading-3">Fuzzing the Sample C Program</h3>
+<p>Designate one primary instance with <code>-M &lt;name&gt;</code> (Master) and secondary workers with <code>-S &lt;name&gt;</code> (Secondary). Instances will periodically synchronize test cases and discovered branches across the shared synchronization directory.</p>
+<p>Launch the parallel campaign across separate terminal sessions with the following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">screen -S master
+afl-fuzz -M master -i in/ -o out/ -m none -- ./imgRead_afl @@
+</code></pre></div>
+<p>Press <strong>Ctrl+A, then D</strong> to safely detach from the screen session without terminating the fuzzer. Then launch another worker session:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">screen -S slave1
+afl-fuzz -S slave1 -i in/ -o out/ -m none -- ./imgRead_afl @@
+</code></pre></div>
+<p>Only one master instance should be run (<code>-M</code>), but multiple secondary workers (<code>-S</code>) can be deployed across your available cores.</p>
+<h3 id="section-32-heading-4">How does it look?</h3>
+<p><img src="img/99004e7d660a21d.gif" alt="afl multicore" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: afl multicore" width="883" height="806"></p>
+<h4 id="section-32-heading-5">How to check status?</h4>
+<p>We can use following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-whatsup &lt;afl-out dir&gt;
+</code></pre></div>
+<p>This will give a detailed output.</p>
+<aside class="source-note"><p> To visualize progress metrics for individual workers, generate an AFL plot for each instance you are running. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-33"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 5: Parallel AFL++ workers</h2>
+        <h3 id="section-33-heading-1">Parallel Multi-Core Fuzzing</h3>
+<p><strong>What this example demonstrates:</strong> Learn how to orchestrate AFL++ in parallel mode across multiple CPU cores (<code>-M</code> and <code>-S</code>).<br><strong>Time:</strong> 15 Minutes</p>
+<ul>
+<li>Fuzz Damn Vulnerable C program by running 1 master and couple of slaves.</li>
+<li>Check output directory, what you see there? how many folders?</li>
+</ul>
+
+
+      </section><section class="course-section solution-section" id="section-34"><div class="section-meta">WALKTHROUGH</div><h2>Example 5 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <p>Running in parallel mode requires one Master (<code>-M</code>) and multiple Secondary workers (<code>-S</code>).</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises
+
+# Terminal 1: Master
+afl-fuzz -M master -i in -o out -m none -- ./imgRead_afl @@
+
+# Terminal 2: Slave 1
+afl-fuzz -S slave1 -i in -o out -m none -- ./imgRead_afl @@
+</code></pre></div>
+<p>The <code>out/</code> directory will now contain <code>master/</code> and <code>slave1/</code> subdirectories, each with its own findings.</p>
+
+
+      </div></details></section><section class="course-section" id="section-35"><div class="section-meta">EXPLANATION</div><h2>Using Shared Memory Mode</h2>
+        <h3 id="section-35-heading-1">The Problem: The Filesystem Disk I/O Bottleneck</h3>
+<p>By default, when you fuzz a target using file arguments (<code>./target @@</code>), <code>afl-fuzz</code> writes every mutated testcase to a temporary file on disk (typically <code>.cur_input</code>) before executing the target:</p>
+<ol type="1">
+<li><strong>Kernel Syscall &amp; Context-Switch Overhead:</strong> For every testcase, the operating system executes multiple kernel syscalls (<code>open()</code>, <code>write()</code>, <code>close()</code>, followed by the target&#39;s <code>open()</code>, <code>read()</code>, <code>close()</code>). This constant context switching wastes CPU cycles in kernel space rather than executing target instructions.</li>
+<li><strong>Virtual Filesystem (VFS) Locking:</strong> File creation and deletion stress the Linux kernel inode cache and directory locks, serializing execution across parallel fuzzing cores.</li>
+<li><strong>Hardware Storage Degradation:</strong> Running a multi-core campaign generating 30,000,000 executions per day writes tens of gigabytes to your drive every hour, rapidly exhausting the write-endurance of solid-state disks (SSDs and NVMe drives).</li>
+<li><strong>Throughput Cap:</strong> Storage latency artificially caps execution throughput at <strong>500 to 1,200 executions per second</strong>.</li>
+</ol>
+<h3 id="section-35-heading-2">Architectural Overview: Disk I/O vs. Zero-Copy Shared Memory</h3>
+<p><img src="img/db309173a01f3ad7_light.svg" alt="AFL++ Shared Memory Mode: Zero-Copy IPC vs Traditional Disk IO" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: AFL++ Shared Memory Mode: Zero-Copy IPC vs Traditional Disk IO" width="1000" height="520"></p>
+<h3 id="section-35-heading-3">Eliminating Disk I/O: RAM Disk vs. AFL++ Shared Memory Mode</h3>
+<p>To eliminate storage bottlenecks, security engineers typically evaluate two approaches:</p>
+<h4 id="section-35-heading-4">Option A: RAM Disk (<code>tmpfs</code>)</h4>
+<p>A RAM Disk creates an in-memory filesystem using Linux <code>tmpfs</code>:</p>
+<ul>
+<li><strong>How It Works:</strong> Mount a volatile memory partition (<code>mount -t tmpfs -o size=2G tmpfs /mnt/ramdisk</code>) and place the <code>in/</code> and <code>out/</code> fuzzing directories inside it.</li>
+<li><strong>Advantages:</strong> Requires zero source code changes; works with any black-box binary.</li>
+<li><strong>Severe Drawbacks:</strong><ul>
+<li><strong>Catastrophic Data Loss Risk:</strong> If the virtual machine or host OS crashes, freezes, or reboots, <strong>all discovered crashes, hangs, and newly synthesized seed corpus inputs are permanently lost</strong>.</li>
+<li><strong>Still Incurs Syscall Overhead:</strong> Even though storage is backed by RAM, the operating system still executes full filesystem VFS syscalls (<code>open</code>, <code>read</code>, <code>write</code>, <code>close</code>).</li>
+</ul>
+</li>
+</ul>
+<h4 id="section-35-heading-5">Option B: AFL++ Shared Memory Mode (<code>__AFL_FUZZ_INIT</code>) + Persistent Mode (Recommended)</h4>
+<p>AFL++ provides a native inter-process communication (IPC) shared memory subsystem that completely decouples testcase ingestion from the filesystem:</p>
+<ul>
+<li><strong>How It Works:</strong> AFL++ allocates an IPC shared memory region via <code>shmget()</code>/<code>shmat()</code> (or POSIX <code>shm_open()</code>). The fuzzer mutator writes mutated testcases directly into this shared memory buffer in RAM. The target harness accesses the buffer via a direct memory pointer (<code>__AFL_FUZZ_TESTCASE_BUF</code>) with <strong>zero memory copies and zero filesystem syscalls</strong>.</li>
+<li><strong>Guaranteed Data Persistence:</strong> Unlike a RAM disk, testcases are <strong>selectively written to disk only when valuable</strong>—specifically when AFL++ detects a new code coverage edge (<code>out/default/queue/</code>) or when a bug triggers an unhandled signal or ASan fault (<code>out/default/crashes/</code>).</li>
+<li><strong>Blazing Throughput:</strong> When paired with persistent mode (<code>while (__AFL_LOOP(10000))</code>), target execution speeds soar to <strong>8,000 to 15,000+ executions per second</strong> (a 10x–30x speedup).</li>
+<li><strong>Trade-Off:</strong> Requires minor source code modifications to add the shared memory macros to the target harness.</li>
+</ul>
+<h3 id="section-35-heading-6">How to Implement Shared Memory Mode in C/C++</h3>
+<p>Integrating AFL++ shared memory mode into any harness requires just three macros:</p>
+<h4 id="section-35-heading-7">1. Initialize Shared Memory Buffers</h4>
+<p>Place <code>__AFL_FUZZ_INIT();</code> at file scope (outside <code>main()</code>):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;string.h&gt;
+
+// Initialize AFL++ Shared Memory testcase ingestion buffers
+__AFL_FUZZ_INIT();
+</code></pre></div>
+<h4 id="section-35-heading-8">2. Obtain the Shared Memory Buffer Pointer</h4>
+<p>Inside <code>main()</code>, acquire the direct pointer to the mutated payload:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">  unsigned char *buf = __AFL_FUZZ_TESTCASE_BUF;
+</code></pre></div>
+<p>Here, <code>buf</code> points directly to AFL++&#39;s shared memory segment. The harness dereferences this pointer directly in RAM without opening any files.</p>
+<h4 id="section-35-heading-9">3. Retrieve Payload Length &amp; Apply Guardrails</h4>
+<p>Inside the persistent execution loop, read the dynamic length of the current testcase:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">  while (__AFL_LOOP(10000)) {
+      int len = __AFL_FUZZ_TESTCASE_LEN;
+
+      // Input guardrail: reject degenerate testcases early
+      if (len &lt; 4)
+          continue;
+
+      // Invoke target parser directly with memory pointer
+      ProcessImageFromMemory(buf, len);
+  }
+</code></pre></div>
+<p>This guarantees that:</p>
+<ul>
+<li>Every testcase is fed in nanoseconds with zero disk latency.</li>
+<li>Inputs below your minimum structural threshold (e.g. 4 bytes for header checks) are skipped instantly without wasting CPU cycles.</li>
+<li>Your physical drive is protected from wear, and all valuable findings are reliably preserved on disk.</li>
+</ul>
+
+
+      </section><section class="course-section" id="section-36"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 6: Shared-memory testcase delivery</h2>
+        <p><strong>What this example demonstrates: Learning how to use shared memory and persistent mode in AFL++</strong></p>
+
+<p><strong>Hint - you need to understand how input is getting processed from file and how can we change it to read from shared memory and persist mode</strong></p>
+<p>Modify imgRead.c:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);            
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		//if(strcmp(img.header,&#34;IMG&#34;)==0)
+		//{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+			//do not assume portable signed wraparound
+			//will cause very large/small memory allocation.
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+
+			//heap buffer overflow
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+			//double free	
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				//use after free
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			//integer underflow 0-1=-1
+			//negative so will cause very large memory allocation
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+
+			//heap buffer overflow
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			//divide by zero
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			//OOBR read bytes past stack/heap buffer
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+
+			//OOBW write bytes past stack/heap buffer
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				//memory leak here
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				//stack exhaustion here
+				stack_operation();
+			}
+			else{
+				//heap exhaustion here
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+
+
+      </section><section class="course-section solution-section" id="section-37"><div class="section-meta">WALKTHROUGH</div><h2>Example 6 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-37-heading-1">Solution</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(){
+	struct Image *img;
+	__AFL_FUZZ_INIT();
+
+	unsigned char *buf = __AFL_FUZZ_TESTCASE_BUF;  // must be after __AFL_INIT
+												   // and before __AFL_LOOP!
+	img = (struct Image*)buf;
+
+	while(__AFL_LOOP(1000))
+	{
+		int len = __AFL_FUZZ_TESTCASE_LEN;  // don&#39;t use the macro directly in a
+											// call!
+		if (len &lt; 22) continue;  // check for a required/useful minimum input length
+
+		//if(strcmp(img-&gt;header,&#34;IMG&#34;)==0)
+		//{
+		printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+		printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img-&gt;header,img-&gt;width,img-&gt;height,img-&gt;data);
+
+		//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+		//do not assume portable signed wraparound
+		//will cause very large/small memory allocation.
+		int size1 = img-&gt;width + img-&gt;height;
+		char* buff1=(char*)malloc(size1);
+
+		//heap buffer overflow
+		memcpy(buff1,img-&gt;data,sizeof(img-&gt;data));
+		free(buff1);
+		//double free	
+		if (size1%2==0){
+			free(buff1);
+		}
+		else{
+			//use after free
+			if(size1%3 == 0){
+				buff1[0]=&#39;a&#39;;
+			}
+		}
+
+		//integer underflow 0-1=-1
+		//negative so will cause very large memory allocation
+		int size2 = img-&gt;width - img-&gt;height+100;
+		//printf(&#34;Size1:%d&#34;,size1);
+		char* buff2=(char*)malloc(size2);
+
+		//heap buffer overflow
+		memcpy(buff2,img-&gt;data,sizeof(img-&gt;data));
+
+		//divide by zero
+		int size3= img-&gt;width/img-&gt;height;
+		//printf(&#34;Size2:%d&#34;,size3);
+
+		char buff3[10];
+		char* buff4 =(char*)malloc(size3);
+		memcpy(buff4,img-&gt;data,sizeof(img-&gt;data));
+
+		//OOBR read bytes past stack/heap buffer
+		char OOBR = buff3[size3];
+		char OOBR_heap = buff4[size3];
+
+		//OOBW write bytes past stack/heap buffer
+		buff3[size3]=&#39;c&#39;;
+		buff4[size3]=&#39;c&#39;;
+
+		if(size3&gt;10){
+			//memory leak here
+			buff4=0;
+		}
+		else{
+			free(buff4);
+		}
+		int size4 = img-&gt;width * img-&gt;height;
+		if(size4%2==0){
+			//stack exhaustion here
+			stack_operation();
+		}
+		else{
+			//heap exhaustion here
+			char *buff5;
+			do{
+				buff5 = (char*)malloc(size4);
+			}while(buff5);
+		}
+		free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	ProcessImage();
+}
+</code></pre></div>
+<p>Compile it:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/shmem_mode
+afl-cc -fsanitize=address,undefined -g imgRead_shmem.c -o imgRead_shmem
+afl-fuzz -i in/ -o out_shmem/ -m none -- ./imgRead_shmem
+</code></pre></div>
+<p>Key Differences:</p>
+<ol type="1">
+<li>Type casting <strong>buff</strong> to Image Structure. So need to change img.width to img-&gt;width etc.</li>
+<li>Omitting @@ in the fuzz command.</li>
+</ol>
+<aside class="source-note"><p> An example of mutation choices - Replicating Shared Memory Crashes: Because the program accepts input from shared memory, standalone execution without the AFL harness will not feed data. In practice, either compile a companion CLI loader that reads the crash file and passes it via shared memory, or map the testcase file into memory before invoking the target function. </p>
+</aside>
+
+
+      </div></details></section><section class="course-section" id="worked-notes-4"><div class="section-meta">ADDITIONAL ENGINEERING EXPLANATIONS</div><h2>Worked notes and a reusable practice target</h2><p>These additional notes explain the reasoning and reproducibility checks behind the examples. Commands referring to <code>lab/record_parser.c</code> use the independent FZ lab below, rather than the workshop target programs.</p><a class="button" href="independent-fz-lab.zip" download>Download independent FZ lab</a><details class="supplement"><summary>Read the additional worked explanations</summary><div class="supplement-body"><section class="course-section"><h3>The harness is part of the experiment</h3><p>A harness converts engine input into a valid API call while preserving adversarial variation in the data the target is supposed to parse. It decides which initialization happens once, which state is created for each input, how errors are handled, and which resources are released. A tiny wrapper can therefore have a larger effect on results than an engine configuration change.</p><p>Begin with the narrowest useful public API. A full application may load fonts, initialize network clients, read configuration and create worker threads before reaching a decoder. A library-level harness can avoid that overhead, but only if it preserves relevant preconditions. Do not call an internal routine with a fabricated object and assume the result models a normal public entry point.</p><ol><li>Read the API contract and ownership rules.</li><li>Find a real caller or a small upstream test.</li><li>Write a non-fuzzing smoke test using a valid sample.</li><li>Adapt that test to accept arbitrary bytes and a length.</li><li>Add explicit size limits and deterministic cleanup.</li><li>Verify valid, malformed, empty and repeated inputs.</li></ol><p>The initial smoke test gives you a reference for expected behavior. Without it, a fuzzer that never reaches meaningful parsing can look stable simply because the harness always rejects the input.</p></section><section class="course-section"><h3>Separate parsing from input transport</h3><p>The independent lab exposes parse_record(data, size). A file adapter reads a file and calls it. A libFuzzer callback passes a byte buffer. A persistent adapter receives shared-memory testcases. Keeping these adapters separate lets you compare execution models without rewriting the parser and accidentally changing what is tested.</p><div class="codebox source-code"><span class="code-language">c</span><button type="button" class="copy">Copy</button><pre><code>/* record_parser.h */
+#ifndef RECORD_PARSER_H
+#define RECORD_PARSER_H
+#include &lt;stddef.h&gt;
+#include &lt;stdint.h&gt;
+#ifdef __cplusplus
+extern &quot;C&quot; {
+#endif
+int parse_record(const uint8_t *data, size_t size);
+#ifdef __cplusplus
+}
+#endif
+#endif</code></pre></div><p>Transport adapters should not hide failures by accepting only highly valid input. The parser’s length checks belong in the parser. An adapter may cap total input size to keep the experiment bounded, but it should state that cap and why it exists. An excessively low cap can exclude the feature or failure you want to explore.</p><p>For a file-only API, you may need temporary files or a memory-file abstraction. Use a unique test file or reset its contents and position correctly. Reusing a file descriptor without resetting its offset makes later inputs appear empty and is a frequent persistent-mode mistake.</p></section><section class="course-section"><h3>Choose a harness pattern that matches the API</h3><div class="table-scroll"><table><thead><tr><th>Pattern</th><th>Adapter work</th><th>Typical pitfall</th></tr></thead><tbody><tr><td>Buffer parser</td><td>Pass bytes and length</td><td>Treating arbitrary bytes as a terminated string</td></tr><tr><td>Object parser</td><td>Initialize context, parse, destroy</td><td>Leaking an object on rejection</td></tr><tr><td>Streaming parser</td><td>Split bytes into bounded chunks</td><td>Skipping finalization or end-of-stream</td></tr><tr><td>Round-trip target</td><td>Parse, serialize, parse again</td><td>Comparing noncanonical encodings byte-for-byte</td></tr><tr><td>Stateful sequence</td><td>Decode operations into an object lifecycle</td><td>Allowing impossible transitions</td></tr><tr><td>File-based library</td><td>Create and rewind input storage</td><td>Persistent file position or stale output</td></tr><tr><td>Differential target</td><td>Run comparable implementations</td><td>Expected semantic differences reported as bugs</td></tr><tr><td>Protocol target</td><td>Model a request or session boundary</td><td>Confusing socket behavior with parser behavior</td></tr></tbody></table></div><p>One harness should have one clear purpose. A giant target dispatching among many unrelated formats can spend mutation effort choosing a format rather than exploring any one parser. Separate targets also make ownership, corpora and regressions easier to manage.</p><p>For streaming and stateful APIs, encode the sequence in the input itself so replay uses the same decisions. Avoid choosing chunk sizes or API calls with an unrecorded random generator. Determinism means that the testcase contains enough information to reconstruct the experiment.</p></section><section class="course-section"><h3>Resource cleanup is a per-input obligation</h3><p>Every allocation, descriptor, parser object, output buffer and worker thread needs a lifecycle. Error paths deserve as much attention as success. A malformed file may cause the parser to return before the normal cleanup block; fuzzing will exercise that path repeatedly until memory or file descriptors are exhausted.</p><div class="codebox source-code"><span class="code-language">c</span><button type="button" class="copy">Copy</button><pre><code>/* Pseudocode: adapt names and ownership to the actual API. */
+int run_one(const uint8_t *bytes, size_t size) {
+    parser_context *ctx = parser_create();
+    if (ctx == NULL) return 0;
+    parse_result *result = parser_decode(ctx, bytes, size);
+    if (result != NULL) {
+        inspect_result(result);
+        parser_result_destroy(result);
+    }
+    parser_destroy(ctx);
+    return 0;
+}</code></pre></div><p>Do not paste this pseudocode into a project and invent missing function signatures. Check the actual headers. Some APIs return borrowed objects owned by the context; freeing both can create a harness double-free. Others transfer ownership and require separate destruction. A generated or copied wrapper is not trustworthy until the ownership model is reviewed.</p><p>Run a repeated-input smoke test and inspect memory growth. A stable short execution does not establish long-run cleanliness. Retained caches can be legitimate, but their growth should settle within a defined bound and must not retain testcase-owned pointers.</p></section><section class="course-section"><h3>Persistent execution changes the reset contract</h3><p>Persistent mode runs multiple testcases in one child process. It can save loader, process and library initialization costs, but it also carries state across testcases. Set up expensive immutable tables once. Construct input-dependent state inside the loop and destroy it before the next iteration. If mutable global state cannot be reset reliably, keep a process-based adapter as the trustworthy baseline.</p><p>The reset contract includes more than heap objects: thread-local variables, locale changes, signal handlers, current working directory, PRNG state, file offsets and global error flags can affect the next testcase. A library that uses a global cache may need an explicit reset API or a different harness boundary.</p><ul><li>Repeat A several times and compare feedback and output.</li><li>Run A, then B, then A again; check whether the second A behaves like the first.</li><li>Monitor RSS and open descriptors across many iterations.</li><li>Keep the single-input reproducer to distinguish sequence dependence from an isolated failure.</li></ul><p>A crash that only occurs after a long sequence is not automatically invalid. The production application may also process many requests in one process. Preserve the relevant sequence or state, then determine whether it represents real usage or an artifact of an incomplete reset.</p></section><section class="course-section"><h3>Shared-memory testcase delivery</h3><p>Shared memory reduces per-test input-file work by letting the engine expose the current bytes through a shared buffer. It does not remove the need to validate lengths or reset state. The buffer belongs to the engine; the target must not keep a pointer to its contents after the iteration or assume that a trailing zero byte exists.</p><div class="codebox source-code"><span class="code-language">c</span><button type="button" class="copy">Copy</button><pre><code>#include &quot;record_parser.h&quot;
+__AFL_FUZZ_INIT();
+int main(void) {
+#ifdef __AFL_HAVE_MANUAL_CONTROL
+    __AFL_INIT();
+#endif
+    unsigned char *input = __AFL_FUZZ_TESTCASE_BUF;
+    while (__AFL_LOOP(1000)) {
+        unsigned int length = __AFL_FUZZ_TESTCASE_LEN;
+        parse_record(input, length);
+    }
+    return 0;
+}</code></pre></div><p>This is the essential ordering documented by AFL++: manual initialization, buffer pointer acquisition, then the persistent loop with a new length each iteration. The downloadable persistent adapter additionally copies each testcase into an exact-sized allocation. That makes the training boundary violation observable to ASan even when the shared-memory region is larger than the logical testcase.</p><p>Use the AFL++ compiler wrappers for these macros. They are not ordinary C library calls available under any compiler. Verify that the installed AFL++ build supports the shared-memory interface, and keep your engine and compiler components from the same toolchain installation.</p></section><section class="course-section"><h3>Benchmark without confusing correctness and speed</h3><p>Measure the same parser and corpus under a file-based forkserver adapter and a persistent shared-memory adapter. Use the same optimization level and sanitizer. Compare execution rate only after confirming both adapters reach the same intended behavior and produce compatible outcomes for representative inputs.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>AFL_USE_ASAN=1 afl-clang-fast -g -O1 -DTRAINING_BUG \
+  lab/record_parser.c lab/persistent_target.c -o build/fz_persistent
+# Shared-memory adapter: there is no @@ file argument.
+afl-fuzz -V 300 -i corpus -o findings/persistent -- ./build/fz_persistent</code></pre></div><p>A persistent target that skips a costly decoder stage may look much faster while testing less code. A long-lived object that accumulates state may generate new feedback unrelated to the current input. Record equivalence checks and stability before reporting a speedup. Do not copy a speedup number from another target; the bottleneck may be completely different.</p><p>If file I/O dominates and a library cannot be harnessed in memory, a temporary filesystem can reduce storage overhead. That is still file delivery, not the same mechanism as the shared-memory macros. Keep the distinction clear so another engineer can reproduce the adapter design.</p></section><section class="course-section"><h3>Parallel workers and campaign coordination</h3><p>Parallelization increases the number of experiments happening at once. It does not repair unreachable code, poor seeds or a broken oracle. Begin with a correct single-worker campaign, then add a small number of workers with distinct instance names and a shared output root using the engine’s supported synchronization model.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code># Run these in separate terminals, not sequentially in one shell.
+afl-fuzz -M primary -i corpus -o findings/team -- ./build/fz_afl @@
+afl-fuzz -S worker1 -i corpus -o findings/team -- ./build/fz_afl @@
+afl-fuzz -S worker2 -i corpus -o findings/team -- ./build/fz_afl @@</code></pre></div><p>Do not run two engines writing to the same instance directory. Reserve resources for the host, and inspect whether additional workers improve useful discoveries or merely contend for memory and I/O. Workers can explore different instrumentation or sanitizer configurations when designed as a coordinated campaign, but document those differences and preserve compatible input contracts.</p></section></div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.persistent_mode.md" target="_blank" rel="noopener noreferrer">AFL++ persistent-mode contract</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>Faster execution is useful only when it preserves the behavior being tested. A clear input contract and reliable reset make a speed comparison worth trusting.</p></section><label class="complete"><input type="checkbox" data-module="3"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-03.html"><small>Previous chapter</small><span>Putting an AFL++ campaign together</span></a><a href="lesson-05.html"><small>Next chapter</small><span>Fuzzing binaries &amp; getting past parsing barriers</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

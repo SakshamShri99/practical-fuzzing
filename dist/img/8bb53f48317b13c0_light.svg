@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrPurple" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .t-body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 14px; fill: #334155; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 24)">
+    <text x="0" y="20" class="t-title">Double Free Vulnerability: glibc Free List Corruption &amp; Tcache Dup</text>
+    <text x="0" y="40" class="t-sub">Freeing the same pointer twice creates circular list references, causing overlapping allocations and arbitrary write</text>
+  </g>
+
+  <g transform="translate(36, 80)">
+    <!-- 3-STAGE HEAP CORRUPTION ROW -->
+    <g transform="translate(0, 0)">
+      <!-- STAGE 1: FIRST FREE -->
+      <g transform="translate(0, 0)">
+        <rect width="295" height="255" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+        <rect width="295" height="26" rx="8" fill="#0284c7"/>
+        <text x="147" y="18" class="f-sans" font-size="11.5px" font-weight="700" fill="#ffffff" text-anchor="middle">STAGE 1: FIRST FREE (LEGITIMATE)</text>
+
+        <g transform="translate(14, 38)">
+          <rect width="267" height="42" rx="4" fill="#f1f5f9" stroke="#0284c7"/>
+          <text x="133" y="18" class="f-mono" font-size="11px" font-weight="700" fill="#0284c7" text-anchor="middle">free(ptrA); // Normal Dealloc</text>
+          <text x="133" y="34" class="f-mono" font-size="10px" fill="#64748b" text-anchor="middle">ptrA address: 0x602010</text>
+        </g>
+        <g transform="translate(14, 88)">
+          <rect width="267" height="95" rx="6" fill="#e0f2fe" stroke="#0284c7"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="700" fill="#0284c7">glibc tcache_entry List:</text>
+          <text x="12" y="46" class="f-mono" font-size="11px" fill="#0f172a">tcache_head &#8594; [Chunk A] &#8594; [Chunk B]</text>
+          <text x="12" y="68" class="f-mono" font-size="10.5px" fill="#64748b">Chunk A placed at top of free bin</text>
+          <text x="12" y="86" class="f-mono" font-size="10.5px" fill="#16a34a">Singly-linked list structure intact</text>
+        </g>
+        <text x="147" y="206" class="f-sans" font-size="11px" font-weight="700" fill="#16a34a" text-anchor="middle">Normal Bin State</text>
+        <text x="147" y="224" class="meta-txt" text-anchor="middle">Chunk A ready for safe recycling</text>
+      </g>
+
+      <path d="M 295 125 L 315 125" stroke="#d97706" stroke-width="2" marker-end="url(#arrAmber)"/>
+
+      <!-- STAGE 2: SECOND FREE (THE BUG) -->
+      <g transform="translate(315, 0)">
+        <rect width="295" height="255" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.8"/>
+        <rect width="295" height="26" rx="8" fill="#dc2626"/>
+        <text x="147" y="18" class="f-sans" font-size="11.5px" font-weight="700" fill="#ffffff" text-anchor="middle">STAGE 2: SECOND FREE (THE CORRUPTION)</text>
+
+        <g transform="translate(14, 38)">
+          <rect width="267" height="42" rx="4" fill="#f1f5f9" stroke="#dc2626"/>
+          <text x="133" y="18" class="f-mono" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">free(ptrA); // DOUBLE FREE BUG!</text>
+          <text x="133" y="34" class="f-mono" font-size="10px" fill="#dc2626" text-anchor="middle">Freed again without realloc!</text>
+        </g>
+        <g transform="translate(14, 88)">
+          <rect width="267" height="95" rx="6" fill="#fee2e2" stroke="#dc2626"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="800" fill="#dc2626">Corrupted Cyclic Reference:</text>
+          <text x="12" y="46" class="f-mono" font-size="11px" font-weight="700" fill="#dc2626">tcache_head &#8594; [Chunk A] &#8594; [Chunk A]&#8634;</text>
+          <text x="12" y="68" class="f-mono" font-size="10.5px" fill="#dc2626">Chunk A's fd points back to itself!</text>
+          <text x="12" y="86" class="f-mono" font-size="10.5px" font-weight="700" fill="#dc2626">Circular linked list loop created!</text>
+        </g>
+        <text x="147" y="206" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">HEAP INTEGRITY COMPROMISED</text>
+        <text x="147" y="224" class="meta-txt" text-anchor="middle">Tcache poisoning condition active</text>
+      </g>
+
+      <path d="M 610 125 L 630 125" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrPurple)"/>
+
+      <!-- STAGE 3: OVERLAPPING ALLOCS -->
+      <g transform="translate(630, 0)">
+        <rect width="298" height="255" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+        <rect width="298" height="26" rx="8" fill="#7c3aed"/>
+        <text x="149" y="18" class="f-sans" font-size="11.5px" font-weight="700" fill="#ffffff" text-anchor="middle">STAGE 3: OVERLAPPING ALLOCATIONS</text>
+
+        <g transform="translate(14, 38)">
+          <rect width="270" height="42" rx="4" fill="#f1f5f9" stroke="#7c3aed"/>
+          <text x="135" y="18" class="f-mono" font-size="10.5px" font-weight="700" fill="#7c3aed" text-anchor="middle">p1 = malloc(32); p2 = malloc(32);</text>
+          <text x="135" y="34" class="f-mono" font-size="10px" fill="#dc2626" text-anchor="middle">Both return identical addr: 0x602010!</text>
+        </g>
+        <g transform="translate(14, 88)">
+          <rect width="270" height="95" rx="6" fill="#ede9fe" stroke="#7c3aed"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="700" fill="#7c3aed">Overlapping Objects in RAM:</text>
+          <text x="12" y="44" class="f-mono" font-size="10.5px" fill="#334155">p1: User Struct (Role: Guest)</text>
+          <text x="12" y="64" class="f-mono" font-size="10.5px" fill="#334155">p2: Admin Creds (Overwrites p1!)</text>
+          <text x="12" y="86" class="f-sans" font-size="10.5px" font-weight="700" fill="#dc2626">Two pointers alias same chunk</text>
+        </g>
+        <text x="149" y="206" class="f-sans" font-size="11px" font-weight="800" fill="#7c3aed" text-anchor="middle">ARBITRARY WRITE PRIMITIVE</text>
+        <text x="149" y="224" class="meta-txt" text-anchor="middle">Attacker forces malloc to target address</text>
+      </g>
+    </g>
+
+    <!-- TECHNICAL CALLOUTS -->
+    <g transform="translate(0, 268)">
+      <g transform="translate(0, 0)">
+        <rect width="455" height="128" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#dc2626">EXPLOITATION: TCACHE POISONING &amp; RCE:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">1. Double free corrupts tcache/fastbin into circular list.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">2. First <tspan font-family="monospace">malloc()</tspan> returns chunk; attacker poisons <tspan font-family="monospace">fd</tspan> pointer.</text>
+        <text x="16" y="84" class="f-sans" font-size="11.5px" fill="#334155">3. Next <tspan font-family="monospace">malloc()</tspan> returns arbitrary target (e.g. Saved RIP / hook)!</text>
+        <text x="16" y="106" class="f-sans" font-size="11px" fill="#64748b">&#8226; Modern glibc: <tspan font-family="monospace">free(): double free detected</tspan> aborts process.</text>
+      </g>
+
+      <g transform="translate(473, 0)">
+        <rect width="455" height="128" rx="6" fill="#f0fdf4" stroke="#059669"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#059669">HOW ASAN DETECTS DOUBLE FREE:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; ASan tracks chunk allocation state in quarantine registry.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Calling <tspan font-family="monospace">free()</tspan> on freed chunk aborts immediately.</text>
+        <text x="16" y="86" class="f-sans" font-size="11.5px" font-weight="800" fill="#059669">&#8226; ASan: attempting double-free on address</text>
+        <text x="16" y="106" class="f-sans" font-size="11px" fill="#64748b">&#8226; Backtraces: Allocation, 1st Free site, and 2nd Free site.</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 485)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

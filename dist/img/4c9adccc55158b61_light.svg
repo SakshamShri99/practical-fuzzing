@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">Integer Overflow: 32-Bit Arithmetic Wrap &amp; Heap Exploitation</text>
+    <text x="0" y="40" class="t-sub">32-bit registers cannot store a 33rd bit: 0xFFFFFFFF + 1 rolls over to 0x00000000, discarding the carry bit into CF=1</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <rect width="445" height="375" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect width="445" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="16" y="21" class="card-h" fill="#0284c7">1. Register Rollover &amp; Carry Bit Truncation</text>
+
+    <g transform="translate(18, 42)">
+      <text x="0" y="16" class="f-sans" font-size="13px" font-weight="700" fill="#0f172a">INITIAL STATE: 0xFFFFFFFF (4,294,967,295)</text>
+      <g transform="translate(0, 26)">
+        <text x="36" y="27" class="f-mono" font-size="11px" font-weight="700" fill="#64748b" text-anchor="middle">32-bit</text>
+        <rect x="62" y="0" width="327" height="44" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+        <g transform="translate(68, 7)">
+          <rect x="0" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="17.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="40" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="57.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="80" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="97.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="120" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="137.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="160" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="177.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="200" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="217.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="240" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#0284c7"/><text x="257.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#0284c7" text-anchor="middle">F</text>
+          <rect x="280" y="0" width="35" height="30" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/><text x="297.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#d97706" text-anchor="middle">F</text>
+        </g>
+        <g transform="translate(397, 8)">
+          <rect width="28" height="28" rx="4" fill="#d97706"/>
+          <text x="14" y="19" class="f-mono" font-size="13px" font-weight="800" fill="#fff" text-anchor="middle">+1</text>
+        </g>
+      </g>
+    </g>
+
+    <g transform="translate(18, 134)">
+      <text x="0" y="16" class="f-sans" font-size="13px" font-weight="700" fill="#16a34a">&#8595; RESULT: CASCADED ROLLOVER TO 0x00000000</text>
+      <g transform="translate(0, 26)">
+        <g transform="translate(0, 0)">
+          <text x="36" y="-3" class="f-mono" font-size="10.5px" font-weight="800" fill="#dc2626" text-anchor="middle">Bit 32</text>
+          <rect x="18" y="7" width="36" height="30" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="3,2"/>
+          <text x="36" y="28" class="f-mono" font-size="16px" font-weight="900" fill="#dc2626" text-anchor="middle">1</text>
+          <line x1="36" y1="39" x2="36" y2="46" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arrRed)"/>
+          <rect x="10" y="49" width="52" height="18" rx="4" fill="#dc2626"/>
+          <text x="36" y="62" class="f-sans" font-size="9.5px" font-weight="900" fill="#ffffff" text-anchor="middle">DROPPED</text>
+          <text x="36" y="78" class="f-mono" font-size="10px" font-weight="800" fill="#dc2626" text-anchor="middle">CF = 1</text>
+        </g>
+
+        <rect x="62" y="0" width="327" height="44" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+        <g transform="translate(68, 7)">
+          <rect x="0" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="17.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="40" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="57.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="80" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="97.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="120" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="137.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="160" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="177.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="200" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="217.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="240" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="257.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+          <rect x="280" y="0" width="35" height="30" rx="4" fill="#ffffff" stroke="#16a34a"/><text x="297.5" y="21" class="f-mono" font-size="16px" font-weight="800" fill="#16a34a" text-anchor="middle">0</text>
+        </g>
+      </g>
+    </g>
+
+    <g transform="translate(18, 258)">
+      <rect width="409" height="98" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+      <text x="14" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#d97706">C / C++ STANDARDS SPECIFICATION:</text>
+      <text x="14" y="44" class="f-sans" font-size="12px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0284c7">Unsigned Overflow:</tspan> Modulo 2³² arithmetic (C99/C11).</text>
+      <text x="14" y="64" class="f-sans" font-size="12px" fill="#334155">&#8226; <tspan font-weight="700" fill="#dc2626">Signed Overflow:</tspan> Undefined Behavior (UB)! Caught by UBSan.</text>
+      <text x="14" y="84" class="f-sans" font-size="11.5px" fill="#64748b">&#8226; Risk: Truncation turns large sizes into tiny heap allocations.</text>
+    </g>
+  </g>
+
+  <g transform="translate(515, 88)">
+    <rect width="445" height="375" rx="8" fill="#fff1f2" stroke="#dc2626" stroke-width="1.2"/>
+    <rect width="445" height="30" rx="8" fill="#fee2e2"/>
+    <text x="16" y="21" class="card-h" fill="#991b1b">2. Weaponization: The Malloc(15) Overflow Trap</text>
+
+    <g transform="translate(18, 42)">
+      <rect width="408" height="98" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="14" y="22" class="f-mono" font-size="11px" fill="#64748b">// Attacker inputs: len1 = 0xFFFFFFFF, len2 = 0x10</text>
+      <text x="14" y="44" class="f-mono" font-size="11.5px" fill="#dc2626">uint32_t total = len1 + len2; // wraps to 15!</text>
+      <text x="14" y="66" class="f-mono" font-size="11.5px" fill="#0284c7">char *buf = malloc(total);    // only 15 bytes!</text>
+      <text x="14" y="88" class="f-mono" font-size="11.5px" font-weight="700" fill="#dc2626">memcpy(buf, src, len1);       // writes 4GB (Heap OOB!)</text>
+    </g>
+
+    <g transform="translate(18, 150)">
+      <rect width="408" height="135" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+
+      <g transform="translate(144, 8)">
+        <rect width="120" height="22" rx="4" fill="#64748b" stroke="#cbd5e1"/>
+        <text x="60" y="15" class="f-mono" font-size="10.5px" font-weight="800" fill="#ffffff" text-anchor="middle">4GB TANKER PIPE</text>
+        <polygon points="40,22 80,22 70,28 50,28" fill="#64748b"/>
+      </g>
+
+      <line x1="204" y1="36" x2="204" y2="56" stroke="#dc2626" stroke-width="20" stroke-linecap="round"/>
+
+      <g transform="translate(174, 56)">
+        <path d="M 0 0 L 60 0 L 52 28 L 8 28 Z" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+        <path d="M 2 3 L 58 3 L 51 26 L 9 26 Z" fill="#dc2626"/>
+        <text x="30" y="18" class="f-mono" font-size="10px" font-weight="900" fill="#fff" text-anchor="middle">15 BYTES</text>
+      </g>
+
+      <path d="M 174 58 Q 150 54 138 74" fill="none" stroke="#dc2626" stroke-width="3"/>
+      <path d="M 234 58 Q 258 54 270 74" fill="none" stroke="#dc2626" stroke-width="3"/>
+
+      <g transform="translate(204, 96)" text-anchor="middle">
+        <text x="0" y="12" class="f-sans" font-size="11.5px" font-weight="800" fill="#dc2626">CATASTROPHIC HEAP OVERWRITE:</text>
+        <text x="0" y="27" class="f-sans" font-size="10.5px" fill="#64748b">4GB payload crushes 15B buffer, overwriting heap metadata</text>
+      </g>
+    </g>
+
+    <g transform="translate(18, 298)">
+      <rect width="408" height="58" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+      <rect x="14" y="17" width="36" height="24" rx="3" fill="#dc2626"/>
+      <text x="32" y="33" class="f-mono" font-size="9.5px" font-weight="900" fill="#fff" text-anchor="middle">FAULT</text>
+      <text x="58" y="24" class="f-sans" font-size="12px" font-weight="800" fill="#991b1b">CRASH / REMOTE CODE EXECUTION</text>
+      <text x="58" y="42" class="f-sans" font-size="10.5px" fill="#7f1d1d">ASan detection: <tspan font-family="monospace" font-weight="700">AddressSanitizer: heap-buffer-overflow</tspan></text>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">Coverage-Guided Fuzzing: End-to-End Campaign Lifecycle</text>
+    <text x="0" y="40" class="t-sub">The 5 sequential operational phases of a professional vulnerability hunting campaign</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <!-- 1. CORPUS VAULT -->
+    <g transform="translate(0, 0)">
+      <rect width="172" height="270" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+      <rect width="172" height="26" rx="8" fill="#0284c7"/>
+      <text x="86" y="18" class="f-sans" font-size="10.5px" font-weight="700" fill="#ffffff" text-anchor="middle">1. CORPUS VAULT</text>
+
+      <g transform="translate(56, 42)">
+        <rect width="60" height="48" rx="4" fill="#f1f5f9" stroke="#0284c7" stroke-width="1.5"/>
+        <line x1="12" y1="16" x2="48" y2="16" stroke="#0284c7" stroke-width="2"/>
+        <line x1="12" y1="26" x2="48" y2="26" stroke="#0284c7" stroke-width="2"/>
+        <line x1="12" y1="36" x2="36" y2="36" stroke="#0284c7" stroke-width="2"/>
+      </g>
+
+      <g transform="translate(12, 112)">
+        <text x="0" y="14" class="f-sans" font-size="11.5px" font-weight="700" fill="#0f172a">Valid Seed Files</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Compact file corpus</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Minified (afl-cmin)</text>
+        <text x="0" y="70" class="meta-txt">&#8226; High edge diversity</text>
+        <rect x="0" y="88" width="148" height="28" rx="4" fill="#e0f2fe"/>
+        <text x="74" y="106" class="f-mono" font-size="9.5px" font-weight="700" fill="#0284c7" text-anchor="middle">queue/ (Active)</text>
+      </g>
+    </g>
+
+    <path d="M 172 135 L 188 135" stroke="#0284c7" stroke-width="2" marker-end="url(#arrCyan)"/>
+
+    <!-- 2. MUTATOR -->
+    <g transform="translate(188, 0)">
+      <rect width="172" height="270" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+      <rect width="172" height="26" rx="8" fill="#d97706"/>
+      <text x="86" y="18" class="f-sans" font-size="10.5px" font-weight="700" fill="#ffffff" text-anchor="middle">2. MUTATOR ENGINE</text>
+
+      <g transform="translate(86, 66)">
+        <circle cx="0" cy="0" r="24" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+        <circle cx="0" cy="0" r="9" fill="#d97706"/>
+      </g>
+
+      <g transform="translate(12, 112)">
+        <text x="0" y="14" class="f-sans" font-size="11.5px" font-weight="700" fill="#0f172a">Test Generation</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Bit &amp; byte flipping</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Boundary integers</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Dictionary splicing</text>
+        <rect x="0" y="88" width="148" height="28" rx="4" fill="#fef3c7"/>
+        <text x="74" y="106" class="f-mono" font-size="9.5px" font-weight="700" fill="#d97706" text-anchor="middle">1000s mut/sec</text>
+      </g>
+    </g>
+
+    <path d="M 360 135 L 376 135" stroke="#d97706" stroke-width="2" marker-end="url(#arrAmber)"/>
+
+    <!-- 3. FORKSERVER SANDBOX -->
+    <g transform="translate(376, 0)">
+      <rect width="172" height="270" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+      <rect width="172" height="26" rx="8" fill="#6d28d9"/>
+      <text x="86" y="18" class="f-sans" font-size="10.5px" font-weight="700" fill="#ffffff" text-anchor="middle">3. FORKSERVER TARGET</text>
+
+      <g transform="translate(56, 42)">
+        <rect width="60" height="48" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+        <circle cx="30" cy="24" r="11" fill="#7c3aed"/>
+      </g>
+
+      <g transform="translate(12, 112)">
+        <text x="0" y="14" class="f-sans" font-size="11.5px" font-weight="700" fill="#0f172a">Execution Sandbox</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Microsecond fork()</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Timeout watchdog</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Memory isolation</text>
+        <rect x="0" y="88" width="148" height="28" rx="4" fill="#ede9fe"/>
+        <text x="74" y="106" class="f-mono" font-size="9.5px" font-weight="700" fill="#7c3aed" text-anchor="middle">Target Executing</text>
+      </g>
+    </g>
+
+    <path d="M 548 135 L 564 135" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrCyan)"/>
+
+    <!-- 4. COVERAGE RADAR -->
+    <g transform="translate(564, 0)">
+      <rect width="172" height="270" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/>
+      <rect width="172" height="26" rx="8" fill="#16a34a"/>
+      <text x="86" y="18" class="f-sans" font-size="10.5px" font-weight="700" fill="#ffffff" text-anchor="middle">4. COVERAGE RADAR</text>
+
+      <g transform="translate(86, 66)">
+        <circle cx="0" cy="0" r="24" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+        <line x1="0" y1="0" x2="24" y2="0" stroke="#16a34a" stroke-width="2"/>
+      </g>
+
+      <g transform="translate(12, 112)">
+        <text x="0" y="14" class="f-sans" font-size="11.5px" font-weight="700" fill="#0f172a">Edge Feedback</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Compares 64KB map</text>
+        <text x="0" y="52" class="meta-txt">&#8226; New edge = Re-queue</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Redundant = Drop</text>
+        <rect x="0" y="88" width="148" height="28" rx="4" fill="#dcfce7"/>
+        <text x="74" y="106" class="f-mono" font-size="9.5px" font-weight="700" fill="#16a34a" text-anchor="middle">New Path Found!</text>
+      </g>
+    </g>
+
+    <path d="M 736 135 L 752 135" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+
+    <!-- 5. CRASH TRIAGE -->
+    <g transform="translate(752, 0)">
+      <rect width="176" height="270" rx="8" fill="#fff1f2" stroke="#dc2626" stroke-width="1.4"/>
+      <rect width="176" height="26" rx="8" fill="#dc2626"/>
+      <text x="88" y="18" class="f-sans" font-size="10.5px" font-weight="700" fill="#ffffff" text-anchor="middle">5. CRASH TRIAGE &amp; ASAN</text>
+
+      <g transform="translate(88, 66)">
+        <circle cx="0" cy="0" r="24" fill="#dc2626"/>
+        <text x="0" y="4" class="f-mono" font-size="10px" font-weight="900" fill="#fff" text-anchor="middle">FAULT</text>
+      </g>
+
+      <g transform="translate(12, 112)">
+        <text x="0" y="14" class="f-sans" font-size="11.5px" font-weight="700" fill="#dc2626">Bug Classification</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Dedup via crash hash</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Callstack extraction</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Reproducer minification</text>
+        <rect x="0" y="88" width="152" height="28" rx="4" fill="#fee2e2"/>
+        <text x="76" y="106" class="f-mono" font-size="9.5px" font-weight="700" fill="#dc2626" text-anchor="middle">crashes/ (Root Cause)</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Return Loop Conduit -->
+  <path d="M 650 365 C 650 440, 86 440, 86 365" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#arrGreen)"/>
+
+  <g transform="translate(255, 425)">
+    <rect width="420" height="28" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="210" y="18" class="f-sans" font-size="11.5px" font-weight="800" fill="#16a34a" text-anchor="middle">&#8592; RE-ENQUEUE VALUABLE INPUT: GENETIC CORPUS EVOLUTION &#8592;</text>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

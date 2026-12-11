@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">Coverage-Guided Fuzzing: Feedback Loop Architecture</text>
+    <text x="0" y="40" class="t-sub">Inputs that trigger novel basic block transitions are saved back into the corpus to breed deeper mutations</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <!-- STATION 1: Seed Queue -->
+    <g transform="translate(0, 0)">
+      <rect width="215" height="250" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+      <rect width="215" height="26" rx="8" fill="#0284c7"/>
+      <text x="107" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">1. SEED CORPUS QUEUE</text>
+
+      <g transform="translate(88, 46)">
+        <rect x="6" y="-6" width="40" height="50" rx="3" fill="#e0f2fe" stroke="#0284c7"/>
+        <rect x="0" y="0" width="40" height="50" rx="3" fill="#f1f5f9" stroke="#0284c7" stroke-width="1.5"/>
+        <line x1="8" y1="14" x2="30" y2="14" stroke="#0284c7" stroke-width="2"/>
+        <line x1="8" y1="24" x2="32" y2="24" stroke="#0284c7" stroke-width="2"/>
+        <line x1="8" y1="34" x2="22" y2="34" stroke="#0284c7" stroke-width="2"/>
+      </g>
+
+      <g transform="translate(14, 120)">
+        <text x="0" y="14" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Interesting Inputs</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Compact initial files</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Compacted with afl-cmin</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Priority scoring pool</text>
+        <rect x="0" y="85" width="187" height="28" rx="4" fill="#e0f2fe"/>
+        <text x="93" y="103" class="f-mono" font-size="10.5px" font-weight="700" fill="#0284c7" text-anchor="middle">queue/ (Priority Pool)</text>
+      </g>
+    </g>
+
+    <path d="M 215 125 L 235 125" stroke="#0284c7" stroke-width="2" marker-end="url(#arrCyan)"/>
+
+    <!-- STATION 2: Mutator -->
+    <g transform="translate(235, 0)">
+      <rect width="220" height="250" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+      <rect width="220" height="26" rx="8" fill="#d97706"/>
+      <text x="110" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">2. MUTATION ENGINE</text>
+
+      <g transform="translate(110, 70)">
+        <circle cx="-18" cy="0" r="24" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+        <circle cx="-18" cy="0" r="9" fill="#d97706"/>
+        <circle cx="20" cy="14" r="16" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+      </g>
+
+      <g transform="translate(14, 120)">
+        <text x="0" y="14" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Mutation Strategies</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Deterministic bitflips</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Boundary integers (0, -1)</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Havoc &amp; dictionary splicing</text>
+        <rect x="0" y="85" width="192" height="28" rx="4" fill="#fef3c7"/>
+        <text x="96" y="103" class="f-mono" font-size="10.5px" font-weight="700" fill="#d97706" text-anchor="middle">1000s testcases / sec</text>
+      </g>
+    </g>
+
+    <path d="M 455 125 L 475 125" stroke="#d97706" stroke-width="2" marker-end="url(#arrAmber)"/>
+
+    <!-- STATION 3: Target Execution -->
+    <g transform="translate(475, 0)">
+      <rect width="220" height="250" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+      <rect width="220" height="26" rx="8" fill="#6d28d9"/>
+      <text x="110" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">3. FORKSERVER TARGET</text>
+
+      <g transform="translate(110, 70)">
+        <rect x="-26" y="-26" width="52" height="52" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+        <rect x="-16" y="-16" width="32" height="32" rx="3" fill="#7c3aed"/>
+        <circle cx="0" cy="0" r="7" fill="#fff"/>
+      </g>
+
+      <g transform="translate(14, 120)">
+        <text x="0" y="14" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Execution Sandbox</text>
+        <text x="0" y="34" class="meta-txt">&#8226; In-memory fork() cloning</text>
+        <text x="0" y="52" class="meta-txt">&#8226; Microsecond startup</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Strict timeout watchdog</text>
+        <rect x="0" y="85" width="192" height="28" rx="4" fill="#ede9fe"/>
+        <text x="96" y="103" class="f-mono" font-size="10.5px" font-weight="700" fill="#7c3aed" text-anchor="middle">Instrumented Binary</text>
+      </g>
+    </g>
+
+    <path d="M 695 125 L 715 125" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrCyan)"/>
+
+    <!-- STATION 4: Coverage Evaluation -->
+    <g transform="translate(715, 0)">
+      <rect width="213" height="250" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+      <rect width="213" height="26" rx="8" fill="#16a34a"/>
+      <text x="106" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">4. COVERAGE EVALUATION</text>
+
+      <g transform="translate(106, 70)">
+        <circle cx="0" cy="0" r="24" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+        <line x1="0" y1="0" x2="24" y2="0" stroke="#16a34a" stroke-width="2"/>
+        <circle cx="10" cy="-6" r="3.5" fill="#16a34a"/>
+      </g>
+
+      <g transform="translate(14, 120)">
+        <text x="0" y="14" class="f-sans" font-size="12px" font-weight="700" fill="#0f172a">Bitmap Inspection</text>
+        <text x="0" y="34" class="meta-txt">&#8226; Checks 64KB shared map</text>
+        <text x="0" y="52" class="meta-txt">&#8226; New edge transition = Save</text>
+        <text x="0" y="70" class="meta-txt">&#8226; Redundant edge = Discard</text>
+        <rect x="0" y="85" width="185" height="28" rx="4" fill="#dcfce7"/>
+        <text x="92" y="103" class="f-mono" font-size="10.5px" font-weight="700" fill="#16a34a" text-anchor="middle">New Path Discovered!</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Return Loop Conduit -->
+  <path d="M 822 340 C 822 415, 145 415, 145 340" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#arrGreen)"/>
+
+  <g transform="translate(310, 400)">
+    <rect width="380" height="28" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="190" y="18" class="f-sans" font-size="11.5px" font-weight="800" fill="#16a34a" text-anchor="middle">&#8592; RE-ENQUEUE: EVOLUTIONARY CYCLE ADVANCES &#8592;</text>
+  </g>
+
+  <g transform="translate(705, 415)">
+    <rect width="223" height="40" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <rect x="10" y="10" width="34" height="20" rx="3" fill="#dc2626"/>
+    <text x="27" y="24" class="f-mono" font-size="9.5px" font-weight="900" fill="#fff" text-anchor="middle">CRASH</text>
+    <text x="52" y="18" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626">CRASH / ASAN REPORT</text>
+    <text x="52" y="32" class="meta-txt" fill="#dc2626">Saved to crashes/ for triage</text>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

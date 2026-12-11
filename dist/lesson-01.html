@@ -1,0 +1,654 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Understanding fuzzing &amp; common vulnerabilities · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">FOUNDATIONS</span><p class="lesson-number">CHAPTER 01 / 10</p><details class="chapter-toc" open><summary>In this chapter · 7 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-1">How I think about fuzzing</a><a href="#section-4">The environment behind the examples</a><a href="#section-5">Common types of vulnerabilities</a><a href="#section-6" class="toc-exercise">Worked example 1</a><a href="#section-7">Example 1 walkthrough</a><a href="#section-8">Real world vulnerabilities</a><a href="#section-10">Bug hunting</a><a href="#worked-notes-1">Additional worked explanations</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Foundations</div><h1>Understanding fuzzing &amp; common vulnerabilities</h1><p class="reader-lede">I start with what fuzzing actually does and how malformed input can become a memory-safety bug. This chapter connects the fuzzing process to integer errors, buffer boundaries, object lifetimes, and the vulnerability examples that helped make those ideas concrete.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>What a fuzzer tests, and what a crash can tell us</li><li>Integer overflow, buffer overflows, out-of-bounds access, use-after-free and double-free</li><li>How code review and real vulnerability examples connect input to a root cause</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-1"><div class="section-meta">EXPLANATION</div><h2>How I think about fuzzing</h2><p>One idea that helped me understand fuzzing is to treat it as a repeated experiment at an input boundary. An engine changes the input, the program processes it, and feedback or a failure signal tells us something about that execution.</p><p>The important distinction is between reaching new behavior and detecting a bug. Coverage helps with exploration. Sanitizers, assertions and other checks provide evidence that a property was violated. A crash still needs reproduction and analysis before its cause or impact is clear.</p><p>Chapter 1 explains that starting point, then connects it to common vulnerability classes. The examples below show how input-controlled sizes, offsets and object lifetimes become memory-safety problems, and why source-level reasoning remains useful alongside automation.</p></section><section class="course-section" id="section-4"><div class="section-meta">EXPLANATION</div><h2>The environment behind the examples</h2><p>The examples I am sharing came from a Linux-based workshop environment with AFL++, Clang, GDB, emulation tools and prepared target source trees. Some commands therefore refer to paths such as <code>~/fuzzing_training/</code> or to helper scripts supplied with that environment.</p><p>Those paths explain where the example was run; they are not prerequisites for reading these notes. When revisiting a command in a different environment, the relevant details are the tool version, target revision, architecture, dependencies and input format.</p><p>The kernel examples add a separate guest VM, an instrumented kernel and a matching filesystem image. That context matters because a reproducer depends on the environment as well as the input bytes.</p></section><section class="course-section" id="section-5"><div class="section-meta">EXPLANATION</div><h2>Common types of vulnerabilities</h2><aside class="editor-note"><strong>Arithmetic and memory-safety precision</strong><p>Unsigned arithmetic wraps modulo its type width. Signed integer overflow in C is undefined behavior; a specific wraparound result is not portable. The expression 0x7fffffff + 1 does not portably produce zero. Validate sizes before addition or multiplication, and check allocation success before dereferencing. The workshop intentionally vulnerable examples illustrate failure patterns, not secure parsing templates.</p></aside>
+        <h3 id="section-5-heading-1">What is a vulnerability?</h3>
+<p>A software bug that can be exploited to perform unwanted activities or actions.</p>
+<p><strong>Example:</strong></p>
+<ul>
+<li>Sending a GET request with a URI length exceeding 1000 bytes of data to a web server, it will crash.</li>
+<li>Opening an image or office file may cause the application to crash.</li>
+<li>On calling a particular System API with invalid parameter, system crashes.</li>
+</ul>
+<h3 id="section-5-heading-2">Common Vulnerability Impact</h3>
+<ul>
+<li><strong>Remote code execution</strong> – These types of vulnerabilities allows someone to execute malicious code on the victim&#39;s system.</li>
+<li><strong>Denial of service</strong> – These types of vulnerabilities can allow someone to crash the software or entire system.</li>
+<li><strong>Privilege Escalation</strong> – These types of vulnerabilities allows someone to escalate their privileges from local account to admin account.</li>
+</ul>
+<h3 id="section-5-heading-3">What is an exploit?</h3>
+<ul>
+<li>Leveraging vulnerabilities to perform unwanted action on systems. These notes focus on finding and understanding the underlying defects.</li>
+</ul>
+<h3 id="section-5-heading-4">Common types of vulnerabilities found through fuzzing</h3>
+<p>Integer overflow/underflow, stack/heap overflow, out of bound read/write, use after free, double free</p>
+<h4 id="section-5-heading-5">1. Integer Overflow</h4>
+<p>When an arithmetic operation attempts to create a numeric value that exceeds the maximum range representable by a given integer type and bit-width.</p>
+<p>For example, on a 32-bit architecture, an integer is 4 bytes (32 bits):</p>
+<ul>
+<li><strong>Signed integer range: -2,147,483,648</strong> (<strong>-0x80000000</strong>) to <strong>+2,147,483,647</strong> (<strong>0x7FFFFFFF</strong>)</li>
+<li><strong>Unsigned integer range: 0</strong> (<strong>0x00000000</strong>) to <strong>4,294,967,295</strong> (<strong>0xFFFFFFFF</strong>)</li>
+</ul>
+<p><strong>Unsigned Overflow (Modulo 2³² Wrap-around):</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">unsigned int j = 0xFFFFFFFF;
+j = j + 1; // Evaluates to 0x00000000 (0)
+</code></pre></div>
+<p>The 33rd carry bit is discarded by the CPU register, silently wrapping the value back to 0.</p>
+<p><strong>Signed Overflow (Two&#39;s Complement &amp; Undefined Behavior):</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">int i = 0x7FFFFFFF; // +2,147,483,647 (INT_MAX)
+i = i + 1;          // Wraps to 0x80000000 (-2,147,483,648 / INT_MIN)
+</code></pre></div>
+<p>In ISO C and C++, signed integer overflow is <strong>Undefined Behavior (UB)</strong>. Compilers (GCC/Clang) may optimize out safety checks assuming signed overflow never happens. In binary, the addition flips the sign bit (bit 31) from <strong>0</strong> to <strong>1</strong>, turning the largest positive number into the smallest negative number.</p>
+<p><img src="img/4c9adccc55158b61_light.svg" alt="Integer Overflow Mechanism and Exploitation" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Integer Overflow Mechanism and Exploitation" width="1000" height="505"></p>
+<h4 id="section-5-heading-6">2. Integer Underflow (Two&#39;s Complement Mechanics)</h4>
+<p>Integer underflow occurs when an arithmetic operation attempts to calculate a number smaller than the minimum representable limit.</p>
+<p>Modern processors represent signed integers using <strong>Two&#39;s Complement (2&#39;s complement)</strong> notation:</p>
+<ul>
+<li><strong>Bit 31 (Most Significant Bit / MSB):</strong> Acts as the negative sign weight (<strong>-2³¹ = -2,147,483,648</strong>).</li>
+<li><strong>Bits 30 down to 0:</strong> Act as positive magnitude weights (<strong>+2³⁰ + 2²⁹ + ... + 2⁰</strong>).</li>
+</ul>
+<p><strong>Signed Underflow:</strong> What happens when you subtract 1 from the minimum possible signed value?</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">int i = -0x80000000; // -2,147,483,648 (INT_MIN)
+i = i - 1;           // Evaluates to 0x7FFFFFFF (+2,147,483,647 / INT_MAX)
+</code></pre></div>
+<p><strong>How Two&#39;s Complement Subtraction Works in Hardware:</strong></p>
+<ol type="1">
+<li>In the CPU Arithmetic Logic Unit (ALU), subtraction <code>A - 1</code> is performed by adding the two&#39;s complement of 1 (<code>~1 + 1 = 0xFFFFFFFF</code>):</li>
+</ol>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">  0x80000000   (INT_MIN: [1]000 0000 0000 0000 0000 0000 0000 0000)
++ 0xFFFFFFFF   (-1:      [1]111 1111 1111 1111 1111 1111 1111 1111)
+--------------------------------------------------------------------
+ 0x17FFFFFFF   (33-bit result; register truncates the high carry bit)
+  0x7FFFFFFF   (INT_MAX: [0]111 1111 1111 1111 1111 1111 1111 1111)
+</code></pre></div>
+<ol type="1">
+<li>Because bit 31 flips from <strong>1</strong> (negative) to <strong>0</strong> (positive), the number wraps around to <strong>+2,147,483,647 (INT_MAX)</strong>!</li>
+<li>Like signed overflow, signed underflow is <strong>Undefined Behavior (UB)</strong> in C/C++, detectable during fuzzing with Clang&#39;s UndefinedBehaviorSanitizer (<code>-fsanitize=signed-integer-overflow</code> or <code>-fsanitize=undefined</code>).</li>
+</ol>
+<p><strong>Unsigned Underflow (Wrap-around):</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">unsigned int u = 0;
+u = u - 1; // Evaluates to 0xFFFFFFFF (4,294,967,295)
+</code></pre></div>
+<p>Unsigned underflow is strictly defined in C/C++ as modular arithmetic (modulo 2³²). Subtracting 1 from 0 wraps directly to the maximum unsigned value.</p>
+<p><strong>Security Impact: Signed-to-Unsigned Implicit Conversion Trap:</strong> When a signed negative calculation (such as <code>int remaining = max_len - packet_len</code>) is passed into standard library functions expecting <code>size_t</code> (e.g., <code>malloc(size_t size)</code> or <code>memcpy(void *dest, const void *src, size_t n)</code>), the CPU reinterprets the negative two&#39;s complement bit pattern as an enormous unsigned number:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">int max_len = 100;
+int user_len = 150;
+int remaining = max_len - user_len; // -50 in two&#39;s complement
+
+if (remaining &lt; max_len) { // Check passes because -50 &lt; 100!
+    // Implicit cast: -50 becomes 0xFFFFFFFFFFFFFFCE (18.4 exabytes on 64-bit)!
+    memcpy(dest, src, remaining); // Triggers massive buffer overflow / immediate crash
+}
+</code></pre></div>
+<p><img src="img/1c6359eff491c3d_light.svg" alt="Integer Underflow Mechanism and Exploitation" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Integer Underflow Mechanism and Exploitation" width="1000" height="505"></p>
+<h4 id="section-5-heading-7">3. Stack buffer overflow</h4>
+<p>Overflowing the local variable stored inside the stack. They can corrupt data on the stack like return address and other variables.</p>
+<p><img src="img/617120fb96e0b304_light.svg" alt="Stack Buffer Overflow Memory Layout" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Stack Buffer Overflow Memory Layout" width="1000" height="505"></p>
+<p>Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">void foo() {
+    char var1[8];
+    char var2[100];
+    memcpy(var1, var2, sizeof(var2)); // -&gt; stack overflow
+}
+</code></pre></div>
+<p>Following is a real life example of a memory corruption vulnerability in ImageMagick: <img src="img/8782d099120f757e.png" alt="Stack Overflow" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Stack Overflow" width="752" height="194"></p>
+<ul>
+<li><strong>Reference: </strong><a href="https://hackerone.com/reports/489102" target="_blank" rel="noopener noreferrer">HackerOne #489102: ImageMagick Heap Out-of-Bounds Read</a></li>
+</ul>
+<h4 id="section-5-heading-8">4. Heap buffer overflow</h4>
+<p>The heap is used when a process is not sure about the memory size, so memory is allocated at runtime by functions like malloc,calloc,realloc etc. Overflow in such memory allocation can corrupt heap management structures.</p>
+<p><img src="img/a87807bd23fcfc96_light.svg" alt="Heap Buffer Overflow Memory Layout" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Heap Buffer Overflow Memory Layout" width="1000" height="505"></p>
+<p>Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">void test() {
+    char *var1 = (char*) malloc(8);
+    char var2[100];
+    memcpy(var1, var2, sizeof(var2)); // -&gt; heap overflow
+}
+</code></pre></div>
+<h4 id="section-5-heading-9">5. Out of bound Read</h4>
+<p>Memory access or read operations beyond the allowed limits of allocated memory. Can occur in both stack and heap memory, leading to information disclosure, cryptographic key leaks, and ASLR bypasses.</p>
+<p><img src="img/963ea5bbc86b166b_light.svg" alt="Out of Bound Read Mechanism and Information Disclosure" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Out of Bound Read Mechanism and Information Disclosure" width="1000" height="505"></p>
+<p>Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">char a[10];
+char b;
+b = a[100]; // -&gt; OOB Read
+</code></pre></div>
+<p>Following is a real life out of bound read issue in libgd: <img src="img/218dd1a360ac2c0b.png" alt="Out of bound read" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Out of bound read" width="898" height="199"></p>
+<ul>
+<li><strong>Reference: </strong><a href="https://github.com/libgd/libgd" target="_blank" rel="noopener noreferrer">libgd Official GitHub Repository</a></li>
+</ul>
+<h4 id="section-5-heading-10">6. Out of bound Write</h4>
+<p>Memory write operations beyond the allowed limits of allocated memory. Can occur in both stack and heap memory, corrupting critical state variables, flags, return addresses, or function pointers.</p>
+<p><img src="img/c19ebb2e3d298ef0_light.svg" alt="Out of Bound Write Exploitation and Memory Corruption" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Out of Bound Write Exploitation and Memory Corruption" width="1000" height="505"></p>
+<p>Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">char* a = (char*)malloc(10);
+a[100] = &#39;c&#39;; // -&gt; OOB Write
+</code></pre></div>
+<h4 id="section-5-heading-11">7. Use after free</h4>
+<p>Accessing memory through a pointer after the memory chunk has already been returned to the heap allocator. Because the dangling pointer is not zeroed (<code>ptr = NULL</code>), subsequent allocations reuse the memory, allowing attacker-controlled objects to masquerade as trusted structures.</p>
+<p><img src="img/dbf9c97dc47a1aaf_light.svg" alt="Use After Free Lifecycle and Dangler Exploitation" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Use After Free Lifecycle and Dangler Exploitation" width="1000" height="505"></p>
+<p>Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">char *buff = (char*)malloc(10);
+free(buff);
+buff[0] = &#39;c&#39;; // -&gt; use after free
+</code></pre></div>
+<p>Following is a real life example of a use-after-free vulnerability in libtiff: <img src="img/ee3a903c7bbea31a.png" alt="use after free" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: use after free" width="528" height="234"></p>
+<ul>
+<li><strong>Reference: </strong><a href="https://www.asmail.be/msg0055359936.html" target="_blank" rel="noopener noreferrer">ASmail Security Advisory (CVE-2009-4411)</a></li>
+</ul>
+<h4 id="section-5-heading-12">8. Double free</h4>
+<p>Freeing an already deallocated memory pointer a second time without an intervening reallocation. This corrupts heap bin structures (tcache/fastbins), creating circular singly-linked lists that cause subsequent <code>malloc()</code> calls to return identical memory chunks (tcache dup / arbitrary write).</p>
+<p><img src="img/8bb53f48317b13c0_light.svg" alt="Double Free Heap Corruption and Tcache Dup" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Double Free Heap Corruption and Tcache Dup" width="1000" height="505"></p>
+<p>Example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">char *buff = (char*)malloc(10);
+free(buff);
+free(buff); // -&gt; double free
+</code></pre></div>
+
+
+      </section><section class="course-section" id="section-6"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 1: Memory-safety review of a C parser</h2>
+        <p><strong>What this example demonstrates: Understand how to identify vulnerabilities by looking at the code, Warmup</strong></p>
+
+<h3 id="section-6-heading-1">Manually identifying vulnerabilities in C program</h3>
+<p><em>(File located on VM at </em></p>
+<p><em><code>~/fuzzing_training/excercises/imgRead.c</code></em></p>
+<p><em>)</em></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);           
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		//if(strcmp(img.header,&#34;IMG&#34;)==0)
+		//{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				stack_operation();
+			}
+			else{
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+
+</code></pre></div>
+
+
+      </section><section class="course-section solution-section" id="section-7"><div class="section-meta">WALKTHROUGH</div><h2>Example 1 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);            
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		//if(strcmp(img.header,&#34;IMG&#34;)==0)
+		//{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+			//do not assume portable signed wraparound
+			//will cause very large/small memory allocation.
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+
+			//heap buffer overflow
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+			//double free	
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				//use after free
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			//integer underflow 0-1=-1
+			//negative so will cause very large memory allocation
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+
+			//heap buffer overflow
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			//divide by zero
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			//OOBR read bytes past stack/heap buffer
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+
+			//OOBW write bytes past stack/heap buffer
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				//memory leak here
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				//stack exhaustion here
+				stack_operation();
+			}
+			else{
+				//heap exhaustion here
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-8"><div class="section-meta">EXPLANATION</div><h2>Real world vulnerabilities</h2><aside class="editor-note"><strong>Reading historical case studies</strong><p>Use these cases to trace attacker-controlled input to a violated memory boundary. Distinguish the root cause from the crash site and from claims about practical exploitability. Historical versions and examples are training targets rather than installation recommendations.</p></aside>
+        <h3 id="section-8-heading-1">Real-World Case Studies: Connecting Theory to In-The-Wild CVEs</h3>
+<p>In the previous sections, we studied theoretical memory-corruption primitives: integer overflows, truncation, heap buffer overflows, and out-of-bounds reads.</p>
+<p>Now, let&#39;s analyze two of the most famous, high-impact vulnerabilities in software security history. Both flaws were present in production software used by billions of users, and both could have been detected immediately using coverage-guided fuzzing and AddressSanitizer.</p>
+<h3 id="section-8-heading-2">Case Study 1: CVE-2020-15999 (FreeType Heap Buffer Overflow in Google Chrome)</h3>
+<ul>
+<li><strong>Vulnerable Component:</strong> FreeType font rendering engine (used by Google Chrome, Android, and Linux desktop distributions)</li>
+<li><strong>Impact:</strong> Remote Code Execution (In-the-Wild 0-Day, discovered by Sergei Glazunov of Google Project Zero)</li>
+<li><strong>Vulnerability Class:</strong> Integer Truncation leading to Heap Buffer Overflow</li>
+</ul>
+<h4 id="section-8-heading-3">Vulnerable Code Snippet (<code>src/sfnt/pngshim.c</code>):</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">png_structp  png;
+png_infop    info;
+png_uint_32  imgWidth, imgHeight;
+
+/* 1. Extract PNG dimensions from the IHDR header as 32-bit unsigned integers */
+png_get_IHDR( png, info,
+              &amp;imgWidth, &amp;imgHeight,
+              &amp;bitdepth, &amp;color_type, &amp;interlace,
+              NULL, NULL ); 
+
+if ( populate_map_and_metrics )
+{
+  /* 2. DANGEROUS TYPECAST: 32-bit values are cast into 16-bit FT_UShort */
+  metrics-&gt;width  = (FT_UShort)imgWidth; 
+  metrics-&gt;height = (FT_UShort)imgHeight;
+  map-&gt;width      = metrics-&gt;width;
+  map-&gt;rows       = metrics-&gt;height;
+  map-&gt;pixel_mode = FT_PIXEL_MODE_BGRA;
+  map-&gt;pitch      = (int)( map-&gt;width * 4 );
+}
+</code></pre></div>
+<h4 id="section-8-heading-4">Detailed Root Cause Breakdown:</h4>
+<ol type="1">
+<li><strong>The 32-Bit Source:</strong> The PNG specification allows image dimensions up to 2^31 - 1. FreeType retrieves these dimensions via <code>libpng</code> using 32-bit unsigned integers (<code>png_uint_32 imgWidth, imgHeight</code>).</li>
+<li><strong>The 16-Bit Truncation:</strong> In FreeType, <code>metrics-&gt;width</code> and <code>metrics-&gt;height</code> are defined as <code>FT_UShort</code>, which is an <strong>unsigned 16-bit integer (</strong><strong><code>uint16_t</code></strong><strong>)</strong> (maximum value: <code>65,535</code> / <code>0xFFFF</code>). <ul>
+<li>When the code performs <code>(FT_UShort)imgHeight</code>, the upper 16 bits are discarded!</li>
+<li><strong>Example:</strong> If an attacker crafts a malicious embedded font containing a PNG with height <code>65,537</code> (<code>0x00010001</code> in hex): <code>imgHeight = 0x00010001</code> cast to <code>(FT_UShort)</code> becomes <code>metrics-&gt;height = 0x0001</code> (1).</li>
+</ul>
+</li>
+<li><strong>The Undersized Heap Allocation:</strong> Later in the decoding pipeline, FreeType allocates a heap buffer sized according to the truncated 16-bit dimensions: <code>Allocated Buffer Size = map-&gt;rows * map-&gt;pitch = 1 * 4 = 4 bytes</code>.</li>
+<li><strong>The Heap Buffer Overflow:</strong> FreeType then calls <code>libpng</code> to decompress the bitmap rows into this 4-byte buffer. But <code>libpng</code> processes the image using the <strong>original 32-bit height (65,537 rows)</strong>! As row after row is written into the tiny 4-byte buffer, it smashes through adjacent heap chunks, enabling arbitrary code execution inside the browser sandbox.</li>
+</ol>
+<h4 id="section-8-heading-5">How a Fuzzer Catches This:</h4>
+<p>Feeding an embedded font corpus to <code>afl-fuzz</code> or <code>libFuzzer</code> compiled with AddressSanitizer (<code>-fsanitize=address</code>) catches this within seconds: ASan flags a <strong><code>Heap-buffer-overflow WRITE</code></strong> the moment <code>libpng</code> writes past the 4-byte boundary.</p>
+<h4 id="section-8-heading-6">The Remediation Patch:</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">--- a/src/sfnt/pngshim.c
++++ b/src/sfnt/pngshim.c
+@@ -332,6 +332,13 @@
+ 
+     if ( populate_map_and_metrics )
+     {
++      /* Reject dimensions larger than 15 bits (0x7FFF = 32,767) to prevent 16-bit integer truncation */
++      if ( imgHeight &gt; 0x7FFF || imgWidth &gt; 0x7FFF )
++      {
++        error = FT_THROW( Array_Too_Large );
++        goto DestroyExit;
++      }
++
+       metrics-&gt;width  = (FT_UShort)imgWidth;
+       metrics-&gt;height = (FT_UShort)imgHeight;
+</code></pre></div>
+<ul>
+<li><strong>The Fix:</strong> FreeType explicitly verifies that both <code>imgWidth</code> and <code>imgHeight</code> do not exceed <code>0x7FFF</code> (32,767) before downcasting, eliminating integer truncation.</li>
+</ul>
+<p>References:</p>
+<ul>
+<li><a href="https://chromium.googlesource.com/chromium/src/third_party/freetype2.git/+/80389cab7f5823e7c3b3fe4190a7c337439317de%5E%21/" target="_blank" rel="noopener noreferrer">Chromium FreeType Fix Commit 80389ca</a></li>
+<li><a href="https://savannah.nongnu.org/bugs/?59308" target="_blank" rel="noopener noreferrer">FreeType Bug Tracker #59308</a></li>
+</ul>
+<h3 id="section-8-heading-7">Case Study 2: CVE-2014-0160 (OpenSSL Heartbleed)</h3>
+<ul>
+<li><strong>Vulnerable Component:</strong> OpenSSL TLS/DTLS Heartbeat Extension (RFC 6520)</li>
+<li><strong>Impact:</strong> Catastrophic Information Disclosure (Private keys, passwords, and session tokens leaked worldwide)</li>
+<li><strong>Vulnerability Class:</strong> Untrusted Length Parameter leading to Heap Out-of-Bounds Read (OOB Read)</li>
+</ul>
+<h4 id="section-8-heading-8">Vulnerable Code Snippet (<code>ssl/t1_lib.c</code>):</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">int dtls1_process_heartbeat(SSL *s) {
+    unsigned char *p = &amp;s-&gt;s3-&gt;rrec.data[0], *pl;
+    unsigned short hbtype;
+    unsigned int payload;
+    unsigned int padding = 16; /* RFC 6520 minimum padding */
+
+    /* 1. Read the 1-byte message type and 2-byte payload length claimed by client */
+    hbtype = *p++;
+    n2s(p, payload);  /* Macro: reads 2 bytes from packet and stores into &#39;payload&#39; */
+    pl = p;           /* &#39;pl&#39; points to the start of the payload data in the packet */
+
+    /* ... */
+
+    if (hbtype == TLS1_HB_REQUEST) {
+        unsigned char *buffer, *bp;
+        int r;
+
+        /* 2. Allocate response buffer: type(1) + length(2) + payload + padding(16) */
+        buffer = OPENSSL_malloc(1 + 2 + payload + padding);
+        bp = buffer;
+
+        /* 3. Build response header */
+        *bp++ = TLS1_HB_RESPONSE;
+        s2n(payload, bp);
+
+        /* 4. FATAL FLAW: Copy &#39;payload&#39; bytes from packet into response buffer */
+        memcpy(bp, pl, payload);
+    }
+}
+</code></pre></div>
+<h4 id="section-8-heading-9">Detailed Root Cause Breakdown:</h4>
+<ol type="1">
+<li><strong>The TLS Heartbeat Protocol:</strong> The Heartbeat protocol is designed to keep secure connections alive. The client sends a heartbeat message with arbitrary data (e.g., <code>&quot;PING&quot;</code>, 4 bytes) and specifies the length (<code>payload = 4</code>). The server allocates a buffer and echoes the exact same <code>&quot;PING&quot;</code> back to the client.</li>
+<li><strong>The Untrusted Length Field:</strong> The macro <code>n2s(p, payload)</code> extracts a 16-bit integer sent by the client. An attacker can set this value to anything up to <code>65,535</code> (<code>0xFFFF</code> / 64 KB).</li>
+<li><strong>The Missing Bounds Validation:</strong> The server <strong>never checked</strong> whether the packet received from the network actually contained the number of bytes claimed in <code>payload</code>!</li>
+<li><strong>The Heap Out-of-Bounds Read:</strong><ul>
+<li>Suppose an attacker sends a malicious packet where the actual payload is only <strong>1 byte</strong> (e.g. <code>&#x27;A&#x27;</code>), but sets the 2-byte length field to <strong><code>65,535</code></strong> (<code>64 KB</code>).</li>
+<li>OpenSSL allocates a 64 KB response buffer: <code>buffer = OPENSSL_malloc(1 + 2 + 65535 + 16)</code>.</li>
+<li>Then OpenSSL executes: <code>memcpy(bp, pl, 65535);</code>.</li>
+<li>Since the received packet buffer only contained 1 byte, <code>memcpy</code> continues reading past the packet buffer, copying <strong>65,534 bytes of adjacent heap memory</strong> from the OpenSSL process address space!</li>
+<li>This 64 KB of raw memory is packaged into the response packet and sent directly back to the attacker over the network.</li>
+</ul>
+</li>
+<li><strong>Why It Was Catastrophic:</strong> OpenSSL&#39;s heap held RSA private keys, decrypted TLS session data, user passwords, credit card numbers, and session cookies. Attackers could repeatedly send heartbeat requests to silently scrape server memory 64 KB at a time without leaving any log traces.</li>
+</ol>
+<h4 id="section-8-heading-10">How a Fuzzer Catches This:</h4>
+<p>When a fuzz target calls <code>tls1_process_heartbeat()</code> with inputs generated by AFL++ or LibFuzzer compiled with AddressSanitizer:</p>
+<ul>
+<li>ASan surrounds all heap allocations with <strong>Redzones</strong> (poisoned memory addresses).</li>
+<li>The moment <code>memcpy(bp, pl, 65535)</code> reads past <code>pl[1]</code>, it strikes an ASan redzone.</li>
+<li>ASan immediately halts execution and prints a <strong><code>Heap-buffer-overflow READ</code></strong> (or <strong><code>Global-buffer-overflow READ</code></strong> depending on where <code>rrec.data</code> lives), pointing directly to <code>t1_lib.c</code> and revealing the exact line number.</li>
+</ul>
+<h4 id="section-8-heading-11">The Remediation Patch:</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">--- a/ssl/t1_lib.c
++++ b/ssl/t1_lib.c
+@@ -2588,16 +2588,20 @@ tls1_process_heartbeat(SSL *s)
+        unsigned int payload;
+        unsigned int padding = 16; /* Use minimum padding */
+ 
++       /* 1. Ensure the record is at least long enough for type (1) + length (2) + padding (16) */
++       if (1 + 2 + 16 &gt; s-&gt;s3-&gt;rrec.length)
++               return 0; /* Silently discard malformed packet */
++
+        hbtype = *p++;
+        n2s(p, payload);
++
++       /* 2. CRUCIAL CHECK: Verify that claimed payload does not exceed actual received data */
++       if (1 + 2 + payload + 16 &gt; s-&gt;s3-&gt;rrec.length)
++               return 0; /* Silently discard per RFC 6520 sec. 4 */
++
+        pl = p;
+ 
+        if (hbtype == TLS1_HB_REQUEST)
+</code></pre></div>
+<ul>
+<li><strong>The Fix:</strong> The patch adds two bounds checks. The second check verifies that the total required record length (<code>1 + 2 + payload + 16</code>) does not exceed the actual packet length received (<code>s-&gt;s3-&gt;rrec.length</code>). If <code>payload</code> claims more data than was received, the packet is immediately dropped.</li>
+</ul>
+<p>References:</p>
+<ul>
+<li><a href="https://git.openssl.org/gitweb/?p=openssl.git;a=commit;h=96db9023b881d7cd9f379b0c154650d6c108e9a3" target="_blank" rel="noopener noreferrer">OpenSSL Heartbleed Commit 96db902</a></li>
+<li><a href="https://www.seancassidy.me/diagnosis-of-the-openssl-heartbleed-bug.html" target="_blank" rel="noopener noreferrer">Diagnosis of the OpenSSL Heartbleed Bug (Sean Cassidy)</a></li>
+</ul>
+
+
+      </section><section class="course-section" id="section-10"><div class="section-meta">EXPLANATION</div><h2>Bug hunting</h2>
+        <h3 id="section-10-heading-1">Challenges with manual auditing</h3>
+<ul>
+<li>Manual code audit.</li>
+<li>Time-consuming. Very slow.</li>
+<li>Impossible to cover all code paths.</li>
+<li>Large code base, not possible for a single person to do audit.</li>
+<li>Not very productive.</li>
+<li>Things can be missed.</li>
+<li>Can not cover all the scenarios.</li>
+</ul>
+<h3 id="section-10-heading-2">Automated</h3>
+<ul>
+<li>Automated vulnerability discovery. Very fast.</li>
+<li>Can cover most of the code paths.</li>
+<li>Scales to large codebases.</li>
+<li>Can be done by an individual.</li>
+<li>Can be automated further to notify about crashes, issues.</li>
+</ul>
+<h3 id="section-10-heading-3">Fuzzing</h3>
+<ol type="1">
+<li>Generate input and feed it to the program.</li>
+<li>Monitor behavior, if any crashes or hangs are found, save them.</li>
+<li>Mutate input so that input covers new code paths.</li>
+<li>Repeat.</li>
+</ol>
+<p><img src="img/31447c64785344ad_light.svg" alt="The Fundamental Principle of Fuzzing" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: The Fundamental Principle of Fuzzing" width="1000" height="450"></p>
+<h3 id="section-10-heading-4">Fuzzer Types</h3>
+<p>Fuzzers are primarily classified by how they generate, mutate, and evaluate inputs:</p>
+<ol type="1">
+<li><strong>Dumb Fuzzer</strong> - Generates random inputs without code knowledge.</li>
+<li><strong>Mutation / Generation Fuzzer</strong> - Generates inputs adhering to predefined file or protocol templates.</li>
+<li><strong>Coverage-Guided Fuzzer</strong> - Instruments the target and evolves inputs based on code coverage feedback.</li>
+</ol>
+<p>The next chapter explains how these categories differ in practice.</p>
+<h3 id="section-10-heading-5">Input mutation strategies</h3>
+<ul>
+<li>If you have a <strong>bit</strong>, what values it can hold? <ul>
+<li>It can hold two values 0 or 1.</li>
+</ul>
+</li>
+<li>If you have a <strong>byte</strong>, what all values it can hold? <ul>
+<li>1 byte = 8 bits, each bit can hold 2 values so total combination will be 2^8.</li>
+</ul>
+</li>
+<li>If you have a <strong>WORD</strong>, what all values it can hold?</li>
+<li>If you have a <strong>integer</strong>, long, unsigned int, unsigned long what all values they can hold?</li>
+<li>Now there may be some interesting values as we have seen which can cause signedness issue, overflow issues etc like <strong>0xff,0x7f,0xffff,0x7fff</strong> etc..</li>
+<li>So an input is a collection of all the different data types and more as mentioned above.</li>
+</ul>
+<h3 id="section-10-heading-6">Issues?</h3>
+<ul>
+<li>If file is big, changing bits and bytes will take significant amount of time.</li>
+<li>Some program checks for file header like <strong>%PDF</strong>, <strong>JPEG</strong> etc. program will not proceed further unless proper header values are found.</li>
+</ul>
+<h3 id="section-10-heading-7">An example of mutation choices</h3>
+<p>The input types above suggest several mutation choices: changing numeric values, splicing blocks, inserting known tokens, and trimming data.</p>
+<ol type="1">
+<li>splice</li>
+<li>dictionaries</li>
+<li>Mathematics</li>
+<li>Trim</li>
+</ol>
+<h3 id="section-10-heading-8">How these gets Implemented in the fuzzer?</h3>
+<p>Let&#39;s have a look at the real world fuzzer source code: <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/custom_mutators/honggfuzz/mangle.c#L983" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/custom_mutators/honggfuzz/mangle.c#L983</a></p>
+<h3 id="section-10-heading-9">Advanced Concepts: mOpt, Symbolic execution etc...</h3>
+<p>Many techniques, algorithms which has been derived for input generation and selection like mOpt, redqueen, symbolic execution, concolic execution, libprotobuf, grammar etc.</p>
+<p>Understanding the basics facilitates learning these concepts.</p>
+
+
+      </section><section class="course-section" id="worked-notes-1"><div class="section-meta">ADDITIONAL ENGINEERING EXPLANATIONS</div><h2>Worked notes and a reusable practice target</h2><p>These additional notes explain the reasoning and reproducibility checks behind the examples. Commands referring to <code>lab/record_parser.c</code> use the independent FZ lab below, rather than the workshop target programs.</p><a class="button" href="independent-fz-lab.zip" download>Download independent FZ lab</a><details class="supplement"><summary>Read the additional worked explanations</summary><div class="supplement-body"><section class="course-section"><h3>What fuzzing actually tests</h3><p>Fuzzing is a repeated experiment at an input boundary. An engine supplies candidate inputs, a target consumes them, and an observation mechanism decides whether execution produced something interesting. The input might be a file, an API argument, a sequence of system calls, or a serialized conversation. Random bytes are only one way to construct it. The hard engineering work is arranging for each test to exercise meaningful code under repeatable conditions.</p><p>There are two separate questions: did the input reach behavior we had not explored, and did that behavior violate a property? Coverage helps answer the first. Sanitizers, assertions, time limits, and semantic comparisons help answer the second. A new path is not automatically a vulnerability; a crash is not automatically exploitable. Conversely, a memory error might never generate an ordinary operating-system crash and still be detected by a sanitizer.</p><div class="table-scroll"><table><thead><tr><th>Component</th><th>Responsibility</th><th>Example</th></tr></thead><tbody><tr><td>Target</td><td>Processes the input</td><td>A configuration-file parser</td></tr><tr><td>Harness</td><td>Adapts bytes to the target API</td><td>Construct a parser context and call decode</td></tr><tr><td>Corpus</td><td>Provides starting examples</td><td>Small valid and boundary-case files</td></tr><tr><td>Feedback</td><td>Guides further exploration</td><td>Instrumented edge coverage</td></tr><tr><td>Oracle</td><td>Detects a violated property</td><td>ASan report or failed round-trip check</td></tr></tbody></table></div><p>Before choosing a tool, write a sentence stating the property being tested. “The parser must reject a truncated record without accessing outside its input” is a useful claim. “Find security bugs” is too vague to guide harness design or evaluate a result. Keep the property next to the reproduction command so another engineer can understand why the observed behavior matters.</p></section><section class="course-section"><h3>Prepare a lab you can reproduce</h3><p>Use a disposable Linux VM or an approved container-based development environment for userland exercises. A container shares its host kernel, so it is not a substitute for a separate guest when testing kernel crashes. Give the lab a snapshot or a reproducible image definition, a writable campaign directory, and enough disk space for corpora and findings. Keep the source checkout distinct from build output and campaign output.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>mkdir -p fuzz-practice/{src,build,corpus,findings,reports}
+cd fuzz-practice
+uname -a
+clang --version
+afl-cc -hh
+afl-fuzz -h</code></pre></div><p>The website does not install the tools. Record the versions that your environment actually provides. A workshop VM may contain helper scripts and old source revisions that are absent on another machine; a directory name from a training guide is not a universal installation path. For each experiment capture the compiler, engine, target revision, sanitizer settings, architecture, and arguments. The same input can behave differently if any of these change.</p><ul><li>Reserve CPU and memory for the operating system; begin with one worker.</li><li>Put campaign files in a known directory and monitor free space.</li><li>Keep firmware images and third-party samples separate from reports and secrets.</li><li>For nested virtualization, verify that the guest can access acceleration before attempting a kernel campaign.</li></ul><p>A successful environment check is a small instrumented target accepting a known seed, showing nonempty feedback, and reproducing one deliberately introduced test failure. Installing packages without performing that round trip leaves several assumptions untested. Do the smallest end-to-end experiment first, then add dependencies.</p></section><section class="course-section"><h3>Read the boundary before reading the whole program</h3><p>Locate the first place where input enters application-owned memory and the last place where the harness controls its lifetime. Mark transformations between them: decompression, decoding, integer conversion, object creation, and dispatch. The parser may be several layers below the command-line utility. Fuzzing a wrapper that exits at option validation gives little information about the library you intended to test.</p><ol><li>Identify the accepted input representation and its length.</li><li>Follow lengths and offsets into allocations, loops, and copies.</li><li>List error paths and the cleanup performed on each.</li><li>Locate assumptions enforced by callers but not by the target itself.</li><li>Choose a minimal seed that crosses the public boundary and reaches one meaningful operation.</li></ol><p>Treat every length as a relationship, not an isolated integer. A payload offset must fit in the input. A count multiplied by an element width must fit in the allocation type. A string operation may require a terminator in addition to a byte count. A correct harness preserves these API contracts while still allowing the target to receive malformed external data.</p><p>This distinction prevents a common false finding: passing an invalid pointer or an impossible object to an API whose documented contract requires a valid object, then blaming the library for the resulting crash. The target can still have a robustness problem, but the report must explain whether real callers can create the tested state.</p></section><section class="course-section"><h3>Integer overflow, underflow & conversion</h3><p>C unsigned arithmetic wraps modulo the width of the unsigned type. Signed overflow is undefined behavior; do not teach or rely on one compiler-specific wraparound result. An allocation calculation can go wrong before any copy occurs: a very large element count multiplied by an element size may produce a small unsigned result, after which the program writes more data than the allocation contains.</p><div class="codebox source-code"><span class="code-language">c</span><button type="button" class="copy">Copy</button><pre><code>/* Check before multiplying, using the allocation type. */
+if (count &gt; SIZE_MAX / sizeof(*items)) return ERROR;
+size_t bytes = count * sizeof(*items);
+items = malloc(bytes);
+if (items == NULL &amp;&amp; bytes != 0) return ERROR;
+
+/* Check before subtracting: n - offset is unsafe if offset &gt; n. */
+if (offset &gt; n || requested &gt; n - offset) return ERROR;</code></pre></div><p>Conversions introduce another boundary. A negative signed length converted to size_t becomes a very large positive value. A 64-bit length narrowed to 32 bits may lose high bits. An arithmetic check performed after narrowing cannot recover the original value. Audit the type at input decoding, each intermediate calculation, the allocation API, and the loop bound.</p><p>For a training experiment, test zero, one, the largest legal value, the first illegal value, and values near the representation limit. UBSan can expose selected undefined operations, while ASan may expose the later undersized-buffer access. The sanitizer report describes where the instrumentation detected the failure; the root cause may be the earlier arithmetic operation.</p></section><section class="course-section"><h3>Spatial errors: stack, heap & out-of-bounds access</h3><p>A spatial memory error crosses an object boundary. Stack and heap describe where the object lives; read and write describe the access. A stack buffer overflow may corrupt neighboring locals or control data. A heap overflow may affect a neighboring allocation or allocator metadata. An out-of-bounds read can disclose data or crash even though it does not overwrite anything.</p><p>The independent lab uses a tiny FZ record: two magic bytes, a one-byte declared payload length, and the payload itself. A header can be present while the payload is truncated. Checking only n &gt;= 3 proves that the header exists; it says nothing about the declared number of bytes after it.</p><div class="codebox source-code"><span class="code-language">c</span><button type="button" class="copy">Copy</button><pre><code>/* Correct validation order for the FZ record. */
+if (n &lt; 3) return 0;
+if (data[0] != &#x27;F&#x27; || data[1] != &#x27;Z&#x27;) return 0;
+size_t declared = data[2];
+if (declared &gt; n - 3) return 0;
+/* Only now read data[3] through data[3 + declared - 1]. */</code></pre></div><p>The order matters. Evaluating n - 3 before proving n &gt;= 3 can underflow. Reading data[2] before the same proof can already be invalid. To explain a finding, identify the allocated interval and the attempted interval. A report saying “read eight bytes from a one-byte payload” communicates more than simply naming SIGSEGV.</p><p>Null termination is a separate contract. A four-byte character array containing a file magic value is not necessarily a C string. Passing it to an unbounded string function can continue into adjacent memory. Where a format defines fixed-width bytes, use length-aware comparisons and make any conversion to a string explicit.</p></section><section class="course-section"><h3>Temporal errors: ownership & lifetime</h3><p>A temporal error uses storage outside its valid lifetime. In a use-after-free, a pointer still exists after the allocation it referred to was released. The memory may still contain plausible data, making a normal run appear successful. ASan can mark the released region and detect an access that would otherwise silently succeed.</p><p>A double-free releases the same allocation twice. An invalid free may release a pointer into the middle of an allocation or storage that was never dynamically allocated. These failures often follow confused ownership: two objects believe they both own one resource, or an error path performs cleanup already performed by another layer.</p><div class="table-scroll"><table><thead><tr><th>Question</th><th>What to record</th></tr></thead><tbody><tr><td>Who allocates?</td><td>Function and ownership transfer point</td></tr><tr><td>Who frees?</td><td>Normal and error-path cleanup</td></tr><tr><td>Who retains a reference?</td><td>Aliases, callbacks and global caches</td></tr><tr><td>What survives an iteration?</td><td>Objects, threads, descriptors and shared buffers</td></tr></tbody></table></div><p>In persistent fuzzing, lifetime mistakes may appear only after many inputs. A cache might retain a pointer into the previous testcase, or a callback may run after its context was destroyed. Test sequences such as A, A and A, B, A, not only isolated inputs. A new process can mask these bugs by resetting state, while in-process execution can expose them or create harness-induced artifacts.</p></section><section class="course-section"><h3>Oracles beyond memory corruption</h3><p>Not every valuable finding is a memory error. Assertions can encode invariants such as a parsed length never exceeding the input. Differential tests can compare two implementations. Round-trip tests can serialize a parsed object and check whether re-parsing preserves its meaning. Resource tests can detect an input that causes excessive CPU use, memory growth, recursion, or output expansion.</p><p>Define equivalence carefully. Two JSON serializers may choose different whitespace or key orders while representing the same data. Two image decoders may differ in metadata handling or color conventions. Compare normalized semantics where the specification allows multiple valid encodings; otherwise your fuzzer will generate a large collection of expected differences.</p><ul><li>A timeout means the configured budget was exceeded, not automatically an infinite loop.</li><li>An out-of-memory failure may be a target bug, a legitimate large input, or an unrealistic harness limit.</li><li>A rejected malformed file is usually expected behavior.</li><li>A process returning a nonzero status is not necessarily a security finding.</li></ul><p>A good oracle creates a small set of meaningful failures that a teammate can investigate. An overly broad oracle creates noise. An overly narrow one misses problems. Write down the decision rule before the campaign and revisit it when the first few artifacts show what the target actually does.</p></section><section class="course-section"><h3>Exercises 1–2: establish the first evidence trail</h3><p>For each exercise retain a valid seed, a malformed seed, the exact command, the observed exit status, and a short explanation. The important skill is connecting an input to a program decision. If you can explain why a seed reaches only the header check, you are already in a better position to improve the campaign than someone who merely increases the execution count.</p></section></div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://clang.llvm.org/docs/AddressSanitizer.html" target="_blank" rel="noopener noreferrer">LLVM AddressSanitizer</a></li><li><a href="https://aflplus.plus/docs/fuzzing_in_depth/" target="_blank" rel="noopener noreferrer">AFL++ source fuzzing</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>My main takeaway is that a fuzzer does not explain a bug by itself. Understanding the input boundary and the violated memory or lifetime rule is what turns an unexpected failure into useful evidence.</p></section><label class="complete"><input type="checkbox" data-module="0"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="index.html#learn"><small>Chapters</small><span>Return to the chapters</span></a><a href="lesson-02.html"><small>Next chapter</small><span>How mutation &amp; coverage guide a fuzzer</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

@@ -1,0 +1,1249 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>What changes with firmware &amp; kernel fuzzing · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">ADVANCED SYSTEMS</span><p class="lesson-number">CHAPTER 09 / 10</p><details class="chapter-toc" open><summary>In this chapter · 12 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-88">Firmware Fuzzing</a><a href="#section-89" class="toc-exercise">Worked example 20</a><a href="#section-90">Example 20 walkthrough</a><a href="#section-91">How to Hook Custom Functions (LD_PRELOAD &amp; Ghidra)</a><a href="#section-92">Linux Kernel Fuzzing</a><a href="#section-93">Compiling the Linux Kernel to Fuzz with Syzkaller</a><a href="#section-94">Creating a Virtual Machine for Fuzzing with QEMU</a><a href="#section-95">Fuzzing the Linux Kernel with Syzkaller</a><a href="#section-96">How to Debug Crashes with GDB and QEMU</a><a href="#section-97" class="toc-exercise">Worked example 21</a><a href="#section-98">Example 21 walkthrough</a><a href="#section-99">How to Replicate Old Issues with Corpus</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Firmware &amp; kernel</div><h1>What changes with firmware &amp; kernel fuzzing</h1><p class="reader-lede">This is where the environment becomes part of the problem. I explain firmware extraction and emulation first, then the shift to Linux kernel fuzzing with syscall programs, KCOV, KASAN, Syzkaller and a separate guest VM.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Firmware filesystems, foreign architectures and hardware dependencies</li><li>Userland versus kernel inputs, coverage and failure isolation</li><li>Kernel configuration, Syzkaller components, reproducers and guest debugging</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-88"><div class="section-meta">EXPLANATION</div><h2>Firmware Fuzzing</h2>
+        <h3 id="section-88-heading-1">Why we need to do it?</h3>
+<p>So far we have seen how do we fuzz software for common architectures like x86/x64 etc. But in real life we will come across various software which are for different architecture like ARM,MIPSi,AARCH etc. These software can be for routers, networking equipment etc and are often used by a larger public. Finding any vulnerability in such software can have an wider impact. For example finding a vulnerability in a router software which is used by lot of people can be a good thing from a vulnerability researcher&#39;s perspective.</p>
+<p>We have seen how to fuzz different architecture binaries using QEMU. In this section we will utilize this knowledge to learn how can we fuzz various software for embedded device like router firmware etc.</p>
+<h3 id="section-88-heading-2">How to get firmware?</h3>
+<p>We can download firmware from the vendor&#39;s website, for example:</p>
+<ul>
+<li>if we have a neatgear R7000 router, we can download firmware from following link: <a href="https://kb.netgear.com/000065079/R7000-Firmware-Version-1-0-11-136" target="_blank" rel="noopener noreferrer">Here:</a></li>
+<li>If we have cisco RV132W ADSL2+ Wireless-N VPN Router then we can download software from following link: <a href="https://software.cisco.com/download/home/286287163/type/282465789/release/1.0.1.15" target="_blank" rel="noopener noreferrer">Here:</a></li>
+</ul>
+<p>Similarly if you want any other firmware, you can download it from that particular vendor&#39;s website.</p>
+<aside class="source-note"><p> Sample firmware images are available in the <code>~/fuzzing_training/firmwares/</code> directory in the workshop VM. </p>
+</aside>
+<h3 id="section-88-heading-3">Firmware - What do they contain?</h3>
+<ul>
+<li>you will notice that when you download firmware it will be a single zip file or a binary file. This file actually contains compressed file system.</li>
+<li>These firmware can be of different architecture like ARM, ARM64, MIPS, MIPS64 etc., firmware will also contains root file system which will have required libs to run these software.</li>
+<li>There will be lot of open source tools which will be used by these firmware like OpenSSL, TcpDump, web server software, <strong>custom software</strong> etc.</li>
+<li>There are chances that you will find older/ not up to date version of these software in the firmware. They are prone to public vulnerabilities.</li>
+<li>There are some propriety/custom software specific to vendor, they will be good target to fuzz.</li>
+</ul>
+<p>So we need to extract required files from firmware and be able to run them locally in order to fuzz them.</p>
+<p>To extract the files, we will use binwalk which is a very popular tool to analyze firmware files.</p>
+<h3 id="section-88-heading-4">How to install binwalk?</h3>
+<p>Run following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training
+source venv/bin/activate
+git clone https://github.com/ReFirmLabs/binwalk.git
+cd binwalk
+sudo python3 setup.py install
+# If python 2.x is installed , you also need to install the python-lzma module
+$ sudo apt-get install python-lzma python-crypto python3-crypto libqt4-opengl python-opengl python-qt4 python-qt4-gl python-numpy python-scipy python-pip 
+pip install pyqtgraph capstone 
+# Install standard extraction utilities
+$ sudo apt-get install mtd-utils gzip bzip2 tar arj lhasa p7zip p7zip-full cabextract cramfsprogs cramfsswap squashfs-tools
+# Install sasquatch to extract non-standard SquashFS images
+$ sudo apt-get install zlib1g-dev liblzma-dev liblzo2-dev
+$ git clone https://github.com/devttys0/sasquatch
+$ cd sasquatch &amp;&amp; ./build.sh
+# Install jefferson to extract JFFS2 file systems
+$ sudo pip install cstruct
+$ git clone https://github.com/sviehb/jefferson
+$ cd jefferson &amp;&amp; sudo python setup.py install
+# Install ubi_reader to extract UBIFS file systems
+$ sudo apt-get install liblzo2-dev python-lzo
+$ git clone https://github.com/jrspruitt/ubi_reader
+$ cd ubi_reader &amp;&amp; sudo python setup.py install
+# Install yaffshiv to extract YAFFS file systems
+$ git clone https://github.com/devttys0/yaffshiv
+$ cd yaffshiv &amp;&amp; sudo python setup.py install
+# Install unstuff (closed source) to extract StuffIt archive files
+$ wget -O - http://my.smithmicro.com/downloads/files/stuffit520.611linux-i386.tar.gz | tar -zxv
+$ sudo cp bin/unstuff /usr/local/bin/
+</code></pre></div>
+<p>Reference: <a href="https://blog.51cto.com/csnd/5931708" target="_blank" rel="noopener noreferrer">https://blog.51cto.com/csnd/5931708</a></p>
+<p>Install and all the dependencies on the system. Now you can Run to check binwalk options:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ binwalk
+Binwalk v2.1.2b
+Craig Heffner, http://www.binwalk.org
+
+Usage: binwalk [OPTIONS] [FILE1] [FILE2] [FILE3] ...
+
+Disassembly Scan Options:
+    -Y, --disasm                 Identify the CPU architecture of a file using the capstone disassembler
+    -T, --minsn=&lt;int&gt;            Minimum number of consecutive instructions to be considered valid (default: 500)
+    -k, --continue               Don\&#39;t stop at the first match
+
+Signature Scan Options:
+    -B, --signature              Scan target file(s) for common file signatures
+    -R, --raw=&lt;str&gt;              Scan target file(s) for the specified sequence of bytes
+    -A, --opcodes                Scan target file(s) for common executable opcode signatures
+    -m, --magic=&lt;file&gt;           Specify a custom magic file to use
+    -b, --dumb                   Disable smart signature keywords
+    -I, --invalid                Show results marked as invalid
+    -x, --exclude=&lt;str&gt;          Exclude results that match &lt;str&gt;
+    -y, --include=&lt;str&gt;          Only show results that match &lt;str&gt;
+
+Extraction Options:
+    -e, --extract                Automatically extract known file types
+    -D, --dd=&lt;type:ext:cmd&gt;      Extract &lt;type&gt; signatures, give the files an extension of &lt;ext&gt;, and execute &lt;cmd&gt;
+    -M, --matryoshka             Recursively scan extracted files
+    -d, --depth=&lt;int&gt;            Limit matryoshka recursion depth (default: 8 levels deep)
+    -C, --directory=&lt;str&gt;        Extract files/folders to a custom directory (default: current working directory)
+    -j, --size=&lt;int&gt;             Limit the size of each extracted file
+    -n, --count=&lt;int&gt;            Limit the number of extracted files
+    -r, --rm                     Delete carved files after extraction
+    -z, --carve                  Carve data from files, but don\&#39;t execute extraction utilities
+
+Entropy Analysis Options:
+    -E, --entropy                Calculate file entropy
+    -F, --fast                   Use faster, but less detailed, entropy analysis
+    -J, --save                   Save plot as a PNG
+    -Q, --nlegend                Omit the legend from the entropy plot graph
+    -N, --nplot                  Do not generate an entropy plot graph
+    -H, --high=&lt;float&gt;           Set the rising edge entropy trigger threshold (default: 0.95)
+    -L, --low=&lt;float&gt;            Set the falling edge entropy trigger threshold (default: 0.85)
+
+Raw Compression Options:
+    -X, --deflate                Scan for raw deflate compression streams
+    -Z, --lzma                   Scan for raw LZMA compression streams
+    -P, --partial                Perform a superficial, but faster, scan
+    -S, --stop                   Stop after the first result
+
+Binary Diffing Options:
+    -W, --hexdump                Perform a hexdump / diff of a file or files
+    -G, --green                  Only show lines containing bytes that are the same among all files
+    -i, --red                    Only show lines containing bytes that are different among all files
+    -U, --blue                   Only show lines containing bytes that are different among some files
+    -w, --terse                  Diff all files, but only display a hex dump of the first file
+
+General Options:
+    -l, --length=&lt;int&gt;           Number of bytes to scan
+    -o, --offset=&lt;int&gt;           Start scan at this file offset
+    -O, --base=&lt;int&gt;             Add a base address to all printed offsets
+    -K, --block=&lt;int&gt;            Set file block size
+    -g, --swap=&lt;int&gt;             Reverse every n bytes before scanning
+    -f, --log=&lt;file&gt;             Log results to file
+    -c, --csv                    Log results to file in CSV format
+    -t, --term                   Format output to fit the terminal window
+    -q, --quiet                  Suppress output to stdout
+    -v, --verbose                Enable verbose output
+    -h, --help                   Show help output
+    -a, --finclude=&lt;str&gt;         Only scan files whose names match this regex
+    -p, --fexclude=&lt;str&gt;         Do not scan files whose names match this regex
+    -s, --status=&lt;int&gt;           Enable the status server on the specified port
+</code></pre></div>
+<h3 id="section-88-heading-5">How to extract firmware using binwalk</h3>
+<p>While there are many advance use cases of analyzing and extracting firmware using binwalk, we will keep it simple for this training so that people can get started. Binwalk offers numerous extraction routines. To unpack the firmware filesystem, execute:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ binwalk -Me &lt;firmware file&gt;
+</code></pre></div>
+<p>This command will Recursively scan and extract files from given firmware. Let&#39;s try it with NetGear firmware. We will run following command to extract the files:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ binwalk -Me R7000-V1.0.11.136_10.2.120.chk
+</code></pre></div>
+<p>Binwalk displays the detected filesystem signatures and offsets:</p>
+<p><img src="img/25bd3f76626af54e.png" alt="binwalk run" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: binwalk run" width="1847" height="454"></p>
+<p>The extracted filesystem components are placed in a new directory prefixed with an underscore (<code>_</code>):</p>
+<p><img src="img/fbcf921d0f8c79f.png" alt="extracted dir" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: extracted dir" width="429" height="67"></p>
+<p>If we look inside this directory we will see following:</p>
+<p><img src="img/e688b291cc823804.png" alt="dir structure" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: dir structure" width="324" height="645"></p>
+<ul>
+<li>squashfs-root will contain root directory structure as in Linux.</li>
+<li>we can see that bin and /usr/bin will contains couple of binaries.</li>
+</ul>
+<p>Let&#39;s have a look at /usr/bin directory. We will see following: <img src="img/541943c13990770a.png" alt="usr dir" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: usr dir" width="1633" height="154"></p>
+<p>Did you notice tcpdump binary? Let&#39;s check which arch file is this:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">file ./tcpdump
+./tcpdump: ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), dynamically linked, interpreter /lib/ld-uClibc.so.0, stripped
+
+</code></pre></div>
+<p>So its a ARM32 bit binary.It will not run on our system. What can we do to run it on out system?</p>
+<p>Remember our QEMU tutorial? What can we do here?</p>
+<ul>
+<li>We need to use afl-qemu-trace-arm</li>
+<li>We need to give lib path, this will be the path to &#34;squashfs-root&#34; directory. Alternatively if you want to run this you can mount squashfs-root dir as root.</li>
+</ul>
+<p>We can use following command to runt this binary:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-qemu-trace-arm -L ../../../squashfs-root ./tcpdump
+tcpdump: no interfaces available for capture
+</code></pre></div>
+<p>As you notice, this binary is working now on our system.</p>
+<p>Now we don&#39;t have this binary instrumented with AFL, so we need to use QEMU, we can collect some pcap and create a input directory and then can use following command to fuzz tcpdump:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd squashfs-root/usr/bin
+afl-fuzz -U -i input -o out -- afl-qemu-trace-arm -L ../../../squashfs-root  ./tcpdump -vv -rr -nnr @@
+</code></pre></div>
+<p>You will see that afl-fuzz has started fuzzing this binary. <img src="img/3e2927453325a4a0.gif" alt="arm fuzz" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: arm fuzz" width="1089" height="537"></p>
+<aside class="source-note"><p> The <code>-U</code> flag tells AFL++ to bypass standard wrapper checks and invoke our specified <code>afl-qemu-trace-arm</code> emulator directly. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-89"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 20: Firmware extraction and binary testing</h2>
+        <h3 id="section-89-heading-1">Extracting and Fuzzing Firmware Binaries with QEMU</h3>
+<p><strong>What this example demonstrates: Learn how to extract binaries from embedded firmware and fuzz them using QEMU emulation</strong></p>
+
+<p>In the <code>~/fuzzing_training/firmwares/RV132W/</code> directory, a Cisco router firmware image (<code>RV132W_FW_ANNEX_A_1.0.1.15.bin</code>) is provided. Complete the following:</p>
+<ol type="1">
+<li>Extract the firmware filesystem recursively using <code>binwalk -Me</code>.</li>
+<li>Inspect the extracted directory hierarchy and locate the root filesystem.</li>
+<li>Identify the target architecture of the extracted <code>tcpdump</code> binary using <code>file</code>.</li>
+<li>Launch <code>afl-fuzz</code> in QEMU mode to fuzz the extracted binary against a PCAP seed corpus.</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-90"><div class="section-meta">WALKTHROUGH</div><h2>Example 20 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-90-heading-1">Step 1: Navigate to Firmware Workspace &amp; Extract</h3>
+<p>Navigate to the Cisco RV132W firmware directory and perform a recursive extraction using Binwalk:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/firmwares/RV132W/
+binwalk -Me RV132W_FW_ANNEX_A_1.0.1.15.bin
+</code></pre></div>
+<p>Binwalk automatically unpacks the SquashFS filesystem into an extraction folder prefixed with an underscore (<code>_</code>):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd _RV132W_FW_ANNEX_A_1.0.1.15.bin.extracted/squashfs-root/
+ls -la
+</code></pre></div>
+<h3 id="section-90-heading-2">Step 2: Architecture Identification</h3>
+<p>Locate the <code>tcpdump</code> binary inside <code>usr/sbin/</code> and inspect its binary properties:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd usr/sbin
+file ./tcpdump
+</code></pre></div>
+<p><strong>Output:</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">./tcpdump: ELF 32-bit MSB executable, MIPS, MIPS32 version 1 (SYSV), dynamically linked, interpreter /lib/ld-uClibc.so.0, stripped
+</code></pre></div>
+<p>The output reveals:</p>
+<ul>
+<li><strong>Architecture:</strong> 32-bit Big-Endian MIPS (<code>MIPS</code>, <code>MSB</code>).</li>
+<li><strong>C Library:</strong> Dynamically linked against <code>uClibc</code> (<code>/lib/ld-uClibc.so.0</code>).</li>
+<li><strong>Execution Challenge:</strong> This binary cannot execute directly on an x86_64 host because the CPU architecture and the shared libraries are incompatible.</li>
+</ul>
+<h3 id="section-90-heading-3">Step 3: Test Execution under QEMU MIPS Emulation</h3>
+<p>To run the MIPS binary on our x86_64 host, point QEMU to the extracted root filesystem using the <code>-L</code> (library path) parameter:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># Verify the binary runs under QEMU emulation
+afl-qemu-trace-mips -L ../.. ./tcpdump -h
+</code></pre></div>
+<p>You should see <code>tcpdump</code> print its usage options without any missing library errors.</p>
+<h3 id="section-90-heading-4">Step 4: Prepare Seed Corpus &amp; Launch AFL++</h3>
+<p><code>tcpdump</code> expects raw network packet captures (PCAP files). Create the input/output directories and supply a minimal PCAP seed:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir -p in out
+
+# Create a minimal 24-byte PCAP header seed
+printf &#39;\xd4\xc3\xb2\xa1\x02\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x01\x00\x00\x00&#39; &gt; in/seed.pcap
+
+# Launch cross-architecture fuzzing with AFL++ and afl-qemu-trace-mips
+afl-fuzz -U -i in -o out -- afl-qemu-trace-mips -L ../.. ./tcpdump -nr @@
+</code></pre></div>
+<aside class="source-note"><p><strong>Key Command Parameters:<br></strong></p>
+<ul>
+<li><code>-U</code>: Instructs AFL++ to bypass the default x86 QEMU emulator and use our specified <code>afl-qemu-trace-mips</code> tracer.</li>
+<li><code>-L ../..</code>: Sets the root filesystem path to the extracted <code>squashfs-root/</code>, allowing the dynamic linker to locate <code>libc.so.0</code>, <code>libresolv.so.0</code>, and <code>libgcc_s.so.1</code>.</li>
+<li><code>-nr @@</code>: Tells <code>tcpdump</code> to disable DNS resolution (<code>-n</code>) and read packets from the fuzzer-mutated file (<code>-r @@</code>).</li>
+</ul>
+</aside>
+<h3 id="section-90-heading-5">Key Takeaways</h3>
+<p>When auditing proprietary IoT equipment and routers, vendor firmware binaries are almost never compiled with source instrumentation. Combining <strong>recursive binwalk extraction</strong>, <strong>filesystem path redirection (</strong></p>
+<p><strong><code>-L</code></strong></p>
+<p><strong>)</strong>, and <strong>QEMU cross-architecture emulation (</strong></p>
+<p><strong><code>-U</code></strong></p>
+<p><strong>)</strong> allows you to fuzz closed-source ARM, MIPS, and PowerPC binaries at full speed on standard x86_64 analyst workstations.</p>
+
+
+      </div></details></section><section class="course-section" id="section-91"><div class="section-meta">EXPLANATION</div><h2>How to Hook Custom Functions (LD_PRELOAD &amp; Ghidra)</h2>
+        <p>When fuzzing embedded firmware binaries, security researchers frequently encounter blocking hurdles:</p>
+<ul>
+<li><strong>Hardware Dependencies</strong>: Binaries may exit prematurely if specific NVRAM values, hardware peripherals, or kernel modules are missing.</li>
+<li><strong>Network Socket Blocking</strong>: Targets often listen on TCP/UDP sockets rather than reading from standard input or local files.</li>
+<li><strong>Complex Initialization</strong>: Lengthy startup handshakes, license checks, or integrity routines waste valuable CPU cycles.</li>
+</ul>
+<p>By intercepting and overriding specific C library functions at runtime using <strong><code>LD_PRELOAD</code></strong>, we can bypass blocking checks and redirect socket calls to local input buffers, dramatically increasing fuzzing throughput.</p>
+<p>In this exercise, we will fuzz a custom binary extracted from TP-Link router firmware, which you can download from here: <a href="https://static.tp-link.com/upload/firmware/2024/202405/20240507/Archer%20AX55(US)_V1_240325.zip" target="_blank" rel="noopener noreferrer">TP-Link Archer AX55 Firmware Archive</a></p>
+<p>After downloading this firmware, you can extract it using binwalk, run following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir Archer_V1_240_325
+mv Archer\ AX55\(US\)_V1_240325.zip Archer_V1_240_325
+cd Archer_V1_240_325
+unzip Archer\ AX55\(US\)_V1_240325.zip
+binwalk -Me ax55v1-up-all-ver1-3-2-P1[20240325-rel56896]-1024_sign_2024-03-25_17.17.43.bin
+</code></pre></div>
+<p>Notice that the initial binwalk pass extracts an intermediate filesystem image: <code>128f.ubi</code>. This is a raw UBI image that must be unpacked using <code>ubireader</code>. Run the following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">ubireader_extract_images 128F.ubi
+</code></pre></div>
+<p>This will create another file ubifs-root, if you go inside that you will see one more directory: 128F.ubi this will contains two files: img-884532391_vol-kernel.ubifs and img-884532391_vol-ubi_rootfs.ubifs</p>
+<p>Extract these SquashFS partitions with Binwalk using:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">binwalk -e img-884532391_vol-kernel.ubifs
+binwalk -e img-884532391_vol-ubi_rootfs.ubifs
+</code></pre></div>
+<p>Now you will see that _img-884532391_vol-ubi_rootfs.ubifs.extracted will have the entire file system. You can explore more for any target you want to fuzz. but we will see how to fuzz tmpServer binary, which is found inside usr/bin directory.</p>
+<h3 id="section-91-heading-1">Using ghidra to check the flow</h3>
+<p>We can open tmpServer in ghidra and do some reversing. We can see that there is a function which seems to be used for some logging. The names in the workshop example were clarified to make the function easier to follow: <img src="img/71e19ce4a51bdd8b.png" alt="ghidra log" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: ghidra log" width="811" height="732"></p>
+<p>Now if we want to fuzz this function, we need to write a harness which can call this function instead of running entire binary. This technique can be used for calling any function or sequence of functions. We need to first figure out the address of this function, which we can easily find using ghidra as shown below: <img src="img/fa515dd209b5ce0c.png" alt="function offset" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: function offset" width="785" height="610"></p>
+<p>Now that we have the function offset, we can first try overriding the main function but it will not work. So we will override __libc_start_main,with a custom main function. the code is given below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#define _GNU_SOURCE
+#include &lt;stdio.h&gt;
+#include &lt;dlfcn.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;stdint.h&gt;
+
+// Function pointer type for the log function
+typedef void (*log_func_t)(char *, char *, char *, char *);
+
+// Calculate the address of the original log function
+log_func_t original_log = (log_func_t)(uintptr_t)(0x125e0);  // Replace with the correct offset
+    
+
+int my_main(int argc, char **argv, char **envp) {
+    printf(&#34;Overridden main\n&#34;);
+    // Ensure we have an input file argument
+    if (argc &lt; 2) {
+        fprintf(stderr, &#34;Usage: %s &lt;input_file&gt;\n&#34;, argv[0]);
+        return 1;
+    }
+
+    // Open the input file
+    FILE *input = fopen(argv[1], &#34;rb&#34;);
+    if (!input) {
+        perror(&#34;fopen&#34;);
+        return 1;
+    }
+
+    // Variables to hold inputs
+    char filename_and_line[256] = {0};
+    char fmt_msg[256] = {0};
+    char format_args[256] = {0};
+    char param_4[256] = {0};
+
+    // Read the input file into the variables
+    fread(filename_and_line, 1, sizeof(filename_and_line) - 1, input);
+    fread(fmt_msg, 1, sizeof(fmt_msg) - 1, input);
+    fread(format_args, 1, sizeof(format_args), input);
+    fread(param_4, 1, sizeof(param_4), input);
+    fclose(input);
+    printf(&#34;Input file Read, calling log function..\n&#34;);
+    // Call the original log function
+    if (original_log) {
+        original_log(filename_and_line, fmt_msg, format_args, param_4);
+    }
+    return 0;
+}
+
+int __libc_start_main(
+    int (*main)(int, char **, char **),
+    int argc,
+    char **argv,
+    void (*init)(void),
+    void (*fini)(void),
+    void (*rtld_fini)(void),
+    void (*stack_end)
+) {
+    //printf(&#34;In overridden __libc_start_main\n&#34;);
+
+    typeof(__libc_start_main) *real_libc_start_main;
+    real_libc_start_main = dlsym(RTLD_NEXT, &#34;__libc_start_main&#34;);
+    if (!real_libc_start_main) {
+        fprintf(stderr, &#34;Error: could not find real __libc_start_main\n&#34;);
+        exit(EXIT_FAILURE);
+    }
+
+    return real_libc_start_main(my_main, argc, argv, init, fini, rtld_fini, stack_end);
+}
+</code></pre></div>
+<p>Here we are calling our custom function, my_main, it is a normal harness program as we have seen but here we make sure that the input is read from the afl generate file which contains fuzzed data and then we setup all the parameters which are required for log function. After that we call of log function by its offset and parameters. First, compile the <code>override.c</code> shared library:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">arm-linux-gnueabi-gcc -shared -fPIC -o override.so override.c -ldl
+</code></pre></div>
+<p>This produces the <code>override.so</code> preloaded library.</p>
+<p>Let&#39;s make sure that our code is working fine and we are able to override main function and call the log function directly:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir in
+echo &#34;111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444111111111111111111111111111111111111111111111111122222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444444444444&#34; &gt;in/1
+LD_PRELOAD=./override.so LD_LIBRARY_PATH=/usr/arm-linux-gnueabi/lib qemu-arm-static -L ../../../squashfs-root ./tmpServer in/1
+</code></pre></div>
+<p>The console displays intercepted library activity (the test string will vary depending on the mutated input): <img src="img/f48ff82cb45aea03.png" alt="override working" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: override working" width="2463" height="355"></p>
+<p>It means that we are successfully able to call our log function. now we can easily fuzz it with afl++ and qemu:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -M master -U -i in -o out -- afl-qemu-trace-arm -E LD_PRELOAD=./override.so -E LD_LIBRARY_PATH=/usr/arm-linux-gnueabi/lib -L ../../../squashfs-root ./tmpServer @@
+</code></pre></div>
+<p>AFL++ initializes and displays the fuzzing dashboard:</p>
+<p><img src="img/6f2360a4c315628b.png" alt="log fuzz" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: log fuzz" width="1486" height="992"></p>
+<h3 id="section-91-heading-2">Reproducing the Discovered Crash</h3>
+<p>AFL++ detects crash inputs within seconds. To replay the crash under QEMU and inspect the fault:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># Replay the crash artifact discovered by AFL++
+afl-qemu-trace-arm -E LD_PRELOAD=./override.so \
+  -E LD_LIBRARY_PATH=/usr/arm-linux-gnueabi/lib \
+  -L ../../../squashfs-root ./tmpServer out/master/crashes/id:000000*
+</code></pre></div>
+<p><strong>Crash Behavior:</strong> The process crashes with:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">Overridden main
+Input file Read, calling log function..
+qemu: uncaught target signal 11 (Segmentation fault) - core dumped
+Segmentation fault
+</code></pre></div>
+<p><strong>Root Cause Analysis:</strong> Inside <code>tmpServer</code>, the decompiled <code>log()</code> routine passes <code>fmt_msg</code> directly as the format string argument to <code>vsnprintf()</code>. When AFL++ mutates this buffer to include format specifiers (<code>%s</code>, <code>%n</code>, <code>%p</code>), <code>vsnprintf</code> attempts to dereference unmapped pointer addresses from the stack, triggering an immediate memory fault (<code>SIGSEGV</code>).</p>
+<aside class="source-note"><p><strong>Advanced Performance Optimization (Reference):<br></strong> In high-throughput enterprise firmware audits, researchers combine <code>LD_PRELOAD</code> with in-memory shared buffers (<code>__afl_fuzz_ptr</code>) or QEMU persistent hooks (<code>AFL_QEMU_PERSISTENT_ADDR</code>) to avoid re-opening disk files on each iteration, achieving speeds exceeding 2,000+ execs/sec. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-92"><div class="section-meta">EXPLANATION</div><h2>Linux Kernel Fuzzing</h2>
+        <h3 id="section-92-heading-1">Userland fuzzing vs kernel fuzzing</h3>
+<p>So far, we have focused on fuzzing user-mode applications and libraries (e.g., FreeType, OpenSSL, TCPDump, SQLite) using coverage-guided fuzzers like AFL++, honggfuzz, and libFuzzer. While these tools excel at finding bugs in user-mode binaries, <strong>they cannot be applied directly to the operating system kernel</strong>.</p>
+<p>Fuzzing the Linux kernel represents a fundamental paradigm shift in privilege, architecture, execution semantics, and bug oracles.</p>
+<p><img src="img/d9ccf952a2a9ad4a_light.svg" alt="Userland Fuzzing vs Linux Kernel Fuzzing Architecture" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Userland Fuzzing vs Linux Kernel Fuzzing Architecture" width="1000" height="600"></p>
+<h4 id="section-92-heading-2">The 6 Core Differences: Userland vs. Kernel Fuzzing</h4>
+<div class="table-scroll"><table>
+<tr><td colspan="1" rowspan="1"><p>Dimension</p>
+</td><td colspan="1" rowspan="1"><p>Userland Fuzzing (AFL++ / libFuzzer)</p>
+</td><td colspan="1" rowspan="1"><p>Linux Kernel Fuzzing (Syzkaller)</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>1. Privilege &amp; Execution Ring</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Ring 3 (User Mode)</strong>: Process runs in an unprivileged, sandboxed virtual address space (<code>0x0000...</code> to <code>0x7fff...</code>).</p>
+</td><td colspan="1" rowspan="1"><p><strong>Ring 0 (Supervisor Mode)</strong>: Code executes with full hardware privileges in a shared monolithic address space (<code>0xffff...</code>).</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>2. Target Interface &amp; Input Format</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Raw Byte Stream</strong>: Fuzzer mutates continuous byte streams (files, <code>stdin</code>, network packets) fed into a parser function.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Stateful Syscall Sequences</strong>: Fuzzer generates structured sequences of system calls (<code>socket</code> $\to$ <code>bind</code> $\to$ <code>setsockopt</code> $\to$ <code>sendmsg</code>) with typed arguments, file descriptors, and pointers.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>3. Coverage Collection</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Compile-Time Bitmap</strong>: Injected compiler trampolines write directly into a 64KB shared memory bitmap (<code>__afl_area_ptr</code>).</p>
+</td><td colspan="1" rowspan="1"><p><strong>KCOV Subsystem</strong>: Kernel tracing facility (<code>CONFIG_KCOV=y</code>) exposes trace-pc edge coverage via <code>/sys/kernel/debug/kcov</code> mapped into user space via <code>mmap()</code>.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>4. Bug Detectors &amp; Sanitizers</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Userland ASan / UBSan / MSan</strong>: User-space shadow memory detects out-of-bounds accesses and use-after-free conditions.</p>
+</td><td colspan="1" rowspan="1"><p><strong>KASAN / KFENCE / KMSAN / KCSAN</strong>: Dedicated kernel shadow memory (<code>0xffffed...</code>), sampled guard pages, and data race detectors.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>5. Crash Impact &amp; Containment</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Process Dies (</strong><strong><code>SIGSEGV</code></strong><strong>)</strong>: The MMU catches invalid memory access; the kernel terminates the process. The host OS remains completely unaffected.</p>
+</td><td colspan="1" rowspan="1"><p><strong>Kernel Panic / Oops</strong>: An unhandled memory fault halts the CPU, corrupts global state, and crashes the entire operating system.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>6. Execution Speed &amp; Recovery</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>1,000 – 15,000+ exec/s</strong>: The AFL forkserver restarts the target in sub-millisecond time via copy-on-write <code>fork()</code>.</p>
+</td><td colspan="1" rowspan="1"><p><strong>50 – 300 exec/s per VM</strong>: Crashes freeze the kernel, requiring a complete virtual machine reboot (QEMU/KVM) taking 3–10 seconds.</p>
+</td></tr>
+</table></div>
+<h4 id="section-92-heading-3">1. Privilege Level &amp; Fault Isolation (Ring 3 vs. Ring 0)</h4>
+<p>In userland, the operating system kernel and the CPU hardware MMU (Memory Management Unit) act as a safety net. If an application dereferences a NULL pointer or writes past a buffer boundary, the MMU generates a page fault, the kernel sends a <code>SIGSEGV</code> or <code>SIGABRT</code> signal, and only that individual process terminates. The host system remains 100% operational, and the fuzzer can immediately spawn the next test case.</p>
+<p>In kernel space, <strong>there is no safety net</strong>. The kernel <em>is</em> the operating system. It executes in Ring 0 with direct access to physical memory, CPU control registers, page tables, and hardware device controllers. A single out-of-bounds write or corrupted pointer in kernel space triggers a <strong>Kernel Panic</strong> or <strong>Kernel Oops</strong>, immediately freezing the machine. To prevent kernel fuzzing from crashing the researcher&#39;s host workstation, all fuzzing must be isolated inside <strong>virtual machines (QEMU/KVM)</strong> or dedicated test hardware.</p>
+<h4 id="section-92-heading-4">2. Input Semantics: Byte Streams vs. Stateful Syscall Programs</h4>
+<p>Userland targets typically parse a single input file or packet:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    parse_image(data, size); // Consumes raw byte stream
+    return 0;
+}
+</code></pre></div>
+<p>AFL++ excels here because bit flips, byte insertions, and dictionary tokens can explore parser branches effectively.</p>
+<p>However, the Linux kernel does not consume raw byte files. Its attack surface consists of <strong>~450+ system calls</strong> (<code>open</code>, <code>read</code>, <code>write</code>, <code>ioctl</code>, <code>mmap</code>, <code>socket</code>, <code>bpf</code>, <code>epoll_create</code>). Syscalls are <strong>stateful, structured, and interdependent</strong>:</p>
+<ul>
+<li>A <code>read(fd, buf, count)</code> call is completely invalid unless an earlier <code>open()</code> or <code>socket()</code> returned a valid file descriptor <code>fd</code>.</li>
+<li>Network protocols require a strict sequence: <code>socket(AF_INET, SOCK_STREAM, 0)</code> $\to$ <code>bind()</code> $\to$ <code>listen()</code> $\to$ <code>accept()</code> $\to$ <code>sendmsg()</code>.</li>
+<li>Complex syscalls like <code>ioctl()</code> and <code>bpf()</code> expect pointers to deeply nested, architecture-specific C structs with valid magic numbers, flags, and pointers to other structures.</li>
+</ul>
+<p>Randomly flipping bytes at the syscall boundary simply causes the kernel to return <code>-EINVAL</code> (Invalid Argument) at the entry point without reaching the deeper subsystem logic. To fuzz the kernel effectively, the fuzzer must generate <strong>syntactically and semantically valid sequences of system calls</strong>.</p>
+<h4 id="section-92-heading-5">3. Why Syzkaller Was Created</h4>
+<p>To overcome these challenges, Google developed <strong>Syzkaller</strong>:</p>
+<ol type="1">
+<li><strong>Syzlang Declarative Descriptions</strong>: Researchers define the types, flags, resources, and struct layouts of Linux system calls in declarative <code>.txt</code> files. Syzkaller uses these descriptions to generate valid syscall sequences while mutating only the data values.</li>
+<li><strong>KCOV Coverage Feedback</strong>: Syzkaller leverages the Linux kernel&#39;s built-in <code>KCOV</code> subsystem (<code>CONFIG_KCOV=y</code>) to collect code coverage from inside the running kernel.</li>
+<li><strong>Automated VM Fleet Management</strong>: <code>syz-manager</code> orchestrates dozens of isolated QEMU/KVM virtual machines in parallel, automatically detecting kernel panics, capturing crash logs, and rebooting VMs within seconds.</li>
+<li><strong>Automated Crash Minimization &amp; Reproduction</strong>: When a crash occurs, <code>syz-repro</code> bisects the syscall sequence to find the minimal reproducer and automatically outputs a standalone, compilable C program that triggers the bug.</li>
+</ol>
+<h3 id="section-92-heading-6">The Linux Kernel Attack Surface: What Do We Actually Fuzz?</h3>
+<p>The Linux kernel is a massive, multi-million-line monolithic C codebase running with the highest CPU privileges. When fuzzing with Syzkaller, our goal is to exercise the diverse attack surfaces exposed by the kernel to user space:</p>
+<p><img src="img/93543bdfa3290d0a_light.svg" alt="Linux Kernel Attack Surface and Syzkaller Targets" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Linux Kernel Attack Surface and Syzkaller Targets" width="1000" height="635"></p>
+<p>The primary kernel attack surfaces targeted by security researchers include:</p>
+<ol type="1">
+<li><strong>System Call Interfaces (Userland Gateway)</strong>:<ul>
+<li><strong>Memory Management</strong>: <code>mmap()</code>, <code>mprotect()</code>, <code>mremap()</code>, <code>brk()</code>, <code>madvise()</code> — responsible for allocating, remapping, and enforcing page permissions.</li>
+<li><strong>Process &amp; Thread Lifecycle</strong>: <code>clone()</code>, <code>fork()</code>, <code>execve()</code>, <code>prctl()</code>, <code>ptrace()</code> — controlling namespaces, capabilities, and process isolation.</li>
+<li><strong>IPC (Inter-Process Communication)</strong>: <code>msgget()</code>, <code>semop()</code>, <code>shmat()</code>, and Unix domain sockets (<code>AF_UNIX</code>).</li>
+</ul>
+</li>
+<li><strong>Network Protocol Stacks (Layer 2 through Layer 7)</strong>:<ul>
+<li>Standard network sockets: IPv4, IPv6, TCP, UDP, ICMP, RAW sockets.</li>
+<li>Specialized kernel socket domains: <ul>
+<li><code>AF_PACKET</code>: Raw link-layer packet capturing and injection.</li>
+<li><code>AF_NETLINK</code>: High-bandwidth kernel-to-userland routing and configuration bus (frequent source of kernel UAFs).</li>
+<li><code>AF_BLUETOOTH</code>, <code>AF_CAN</code> (Automotive CAN bus), <code>AF_NFC</code>, <code>AF_TIPC</code>.</li>
+</ul>
+</li>
+<li>Socket options multiplexer: <code>setsockopt()</code> and <code>getsockopt()</code> across diverse protocol levels (<code>SOL_IP</code>, <code>SOL_IPV6</code>, <code>SOL_TCP</code>, <code>SOL_NETLINK</code>).</li>
+</ul>
+</li>
+<li><strong>Virtual File Systems (VFS) &amp; Storage Drivers</strong>:<ul>
+<li>Traditional filesystems: Ext4, XFS, Btrfs, F2FS, VFAT, ISO9660.</li>
+<li>Pseudo-filesystems: <code>/proc</code>, <code>/sys</code> (sysfs), <code>/dev</code> (devtmpfs), debugfs, cgroups, configfs.</li>
+<li><strong>Untrusted Image Fuzzing</strong>: Mounting maliciously crafted disk or USB filesystem images where corrupted inode tables, superblocks, or directory entries trigger kernel heap corruption upon mount.</li>
+</ul>
+</li>
+<li><strong>Hardware Device Drivers &amp; The </strong><strong><code>ioctl()</code></strong><strong> Multiplexer</strong>:<ul>
+<li>Character and block devices: Graphics drivers (DRM/KMS: AMDGPU, Intel i915, Nouveau), Wi-Fi 802.11 mac80211 stack, USB host controllers, ALSA sound drivers (<code>/dev/snd/*</code>), and KVM virtualization interfaces (<code>/dev/kvm</code>).</li>
+<li><strong>The </strong><strong><code>ioctl()</code></strong><strong> Danger Zone</strong>: <code>ioctl(fd, cmd, arg)</code> is the most bug-dense interface in the Linux kernel. Unlike standard syscalls with fixed signatures, each device driver implements its own private <code>ioctl</code> command dispatch table (<code>switch(cmd)</code>). Drivers frequently fail to validate user-supplied buffer sizes, handle pointer dereferences improperly, or forget to lock shared device structs.</li>
+</ul>
+</li>
+<li><strong>eBPF (Extended Berkeley Packet Filter)</strong>:<ul>
+<li>An in-kernel virtual machine enabling user space to load bytecode into the kernel at runtime (<code>bpf()</code> syscall).</li>
+<li><strong>The eBPF Verifier</strong>: The kernel verifier performs static analysis to mathematically prove that eBPF bytecode is memory-safe and cannot loop indefinitely before JIT-compiling it to native x86_64 machine code. Bugs in the verifier&#39;s bounds-tracking logic allow attackers to construct <strong>arbitrary kernel read/write primitives</strong>.</li>
+</ul>
+</li>
+</ol>
+<h3 id="section-92-heading-7">How to Inspect Syscalls (<code>strace</code>)</h3>
+<p>Before writing fuzzers, security researchers map out the syscall footprint of a target binary or service. The <code>strace</code> utility intercepts and displays all system calls executed by a process and the signals it receives.</p>
+<p>For example, when running a simple <code>ls</code> command, <code>strace</code> reveals the underlying sequence of kernel interactions:</p>
+<p><img src="img/6589b7e50ec494f4.png" alt="strace1" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: strace1" width="1166" height="540"></p>
+<p>Strace records every file descriptor opened, memory pages mapped via <code>mmap()</code>, directory entries fetched via <code>getdents64()</code>, and final standard output writes:</p>
+<p><img src="img/f66959e48aa89502.png" alt="strace2" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: strace2" width="1908" height="364"></p>
+<p>Passing unexpected, out-of-range, or mutually contradictory arguments across these syscalls is precisely how Syzkaller discovers unhandled kernel exceptions and memory safety violations.</p>
+<aside class="source-note"><p><strong>An example of mutation choices:</strong> Run <code>strace -c ls</code> on your terminal to view a summarized histogram of system calls, execution counts, and kernel time spent per syscall! </p>
+</aside>
+<h3 id="section-92-heading-8">Kernel Vulnerability Classes &amp; Exploitation Impact</h3>
+<p>When fuzzing the kernel, what kinds of bugs are we actually hunting for? Unlike userland programs where bugs usually lead to application crashes, kernel bugs break operating system security guarantees:</p>
+<ol type="1">
+<li><strong>SLUB Heap Buffer Overflows &amp; Use-After-Free (UAF)</strong>:<ul>
+<li>Kernel heap memory is managed by the <strong>SLUB allocator</strong> in fixed-size caches (<code>kmalloc-32</code>, <code>kmalloc-64</code>, <code>kmalloc-128</code>, ..., <code>kmalloc-4096</code>).</li>
+<li>If a kernel module frees a socket structure or network buffer (<code>kfree()</code>) but retains a dangling pointer, a subsequent allocation can reclaim that chunk. An attacker can groom the heap to overwrite function pointers (such as <code>ops-&gt;release</code> or <code>file_operations</code>), redirecting kernel control flow.</li>
+</ul>
+</li>
+<li><strong>Race Conditions &amp; Concurrency (TOCTOU)</strong>:<ul>
+<li>The Linux kernel is highly multithreaded and preemptible. Multiple CPU cores execute system calls concurrently while hardware interrupts preempt running code.</li>
+<li>Time-of-Check to Time-of-Use (<strong>TOCTOU</strong>) races occur when a kernel function checks a userland pointer (e.g., verifying a length), but before copying the data with <code>copy_from_user()</code>, another user thread modifies the value in memory, bypassing bounds checks.</li>
+</ul>
+</li>
+<li><strong>Atomic Reference Counting Underflows</strong>:<ul>
+<li>Kernel structures (file descriptors, sockets, credentials, namespaces) use atomic reference counters (<code>refcount_t</code>).</li>
+<li>A missing reference release or an extra release can drive a counter to zero prematurely (triggering a UAF) or wrap past zero, creating persistent zombie objects in the kernel.</li>
+</ul>
+</li>
+<li><strong>Uninitialized Kernel Memory Disclosure (Infoleaks)</strong>:<ul>
+<li>When copying data structures from kernel space to user space via <code>copy_to_user()</code>, if struct padding bytes are not zeroed with <code>memset()</code>, bytes from previous kernel stack frames or heap chunks leak to userland.</li>
+<li>Attackers use these leaked pointers to calculate the kernel base address and <strong>bypass KASLR (Kernel Address Space Layout Randomization)</strong>.</li>
+</ul>
+</li>
+<li><strong>Privilege Escalation (</strong><strong><code>root</code></strong><strong> / UID 0)</strong>:<ul>
+<li>The ultimate goal of local kernel exploitation. By converting an arbitrary write primitive into an overwrite of the current task&#39;s <code>struct cred</code> (setting <code>uid=0</code>, <code>gid=0</code>, and full capabilities), an unprivileged container user elevates to full <code>root</code> on the host machine.</li>
+</ul>
+</li>
+</ol>
+<h3 id="section-92-heading-9">How Syzkaller Works: Architecture &amp; Internal Mechanics</h3>
+<p>Syzkaller is a distributed, unsupervised, coverage-guided kernel fuzzer. It orchestrates a master control process on the host machine and coordinates worker agents inside isolated virtual machines (QEMU/KVM):</p>
+<p><img src="img/9709c3b8f1a1e8e5_light.svg" alt="Syzkaller Linux Kernel Fuzzing Architecture" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Syzkaller Linux Kernel Fuzzing Architecture" width="1000" height="505"></p>
+<h4 id="section-92-heading-10">1. Core Component Breakdown</h4>
+<ul>
+<li><strong><code>syz-manager</code></strong><strong> (Host Master Orchestrator)</strong>:<ul>
+<li>Runs on the host development machine.</li>
+<li>Manages the lifecycle of multiple QEMU/KVM virtual machines (spawning, monitoring, killing, and rebooting).</li>
+<li>Maintains the persistent corpus database of interesting syscall sequences.</li>
+<li>Serves the real-time HTTP web dashboard showing coverage graphs, execution speed, and detected crashes.</li>
+</ul>
+</li>
+<li><strong><code>syz-fuzzer</code></strong><strong> (In-VM Fuzzing Engine)</strong>:<ul>
+<li>Runs inside the guest virtual machine.</li>
+<li>Guides mutation based on code coverage feedback received from <code>syz-executor</code>.</li>
+<li>Selects promising syscall sequences from the corpus, mutates arguments, and schedules them for execution.</li>
+</ul>
+</li>
+<li><strong><code>syz-executor</code></strong><strong> (Lightweight Execution Client)</strong>:<ul>
+<li>A tiny, fast, C++ binary running inside the guest VM.</li>
+<li>Receives test programs from <code>syz-fuzzer</code>, unpacks the syscall instructions, and issues the actual system calls to the kernel.</li>
+<li>Interfaces with the kernel&#39;s <strong>KCOV</strong> subsystem to extract edge coverage.</li>
+</ul>
+</li>
+<li><strong><code>syz-repro</code></strong><strong> (Automated Crash Minimizer)</strong>:<ul>
+<li>When a kernel panic or KASAN report occurs, <code>syz-manager</code> isolates the execution log.</li>
+<li><code>syz-repro</code> bisects the multi-thousand-syscall log down to the minimal 2-5 syscall sequence required to reliably reproduce the crash.</li>
+</ul>
+</li>
+<li><strong><code>syz-prog2c</code></strong><strong> (Automated C Code Generator)</strong>:<ul>
+<li>Converts the minimized Syzkaller program into a <strong>standalone, compilable C reproducer</strong> (e.g., <code>repro.c</code>).</li>
+<li>This C file can be compiled with <code>gcc repro.c -o repro</code> and run directly on any Linux machine to trigger the vulnerability for verification and patching.</li>
+</ul>
+</li>
+</ul>
+<h3 id="section-92-heading-11">Deep-Dive: Under the Hood of KCOV and KASAN</h3>
+<h4 id="section-92-heading-12">How KCOV Collects Kernel Code Coverage</h4>
+<p>Unlike userland fuzzers that inject compile-time trampolines into user-space binaries, kernel fuzzing relies on the kernel&#39;s built-in <strong>KCOV</strong> facility:</p>
+<ul>
+<li><strong>Compilation Flag</strong>: The kernel is compiled with GCC/Clang <code>-fsanitize-coverage=trace-pc</code> (enabled via <code>CONFIG_KCOV=y</code>).</li>
+<li><strong>Compiler Insertion</strong>: The compiler inserts a call to <code>__sanitizer_cov_trace_pc()</code> at every basic block entry point in the kernel.</li>
+<li><strong>Debugfs Interface</strong>: User space opens <code>/sys/kernel/debug/kcov</code>.</li>
+<li><strong>Shared Ring Buffer</strong>: The fuzzer calls <code>mmap()</code> on the KCOV file descriptor to map an array of unsigned long integers into user space.</li>
+</ul>
+<p><strong>Coverage Recording</strong>: Before executing a syscall sequence, <code>syz-executor</code> enables tracing:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">ioctl(kcov_fd, KCOV_ENABLE, KCOV_TRACE_PC);
+/* Execute target syscalls (e.g., socket, setsockopt) */
+ioctl(kcov_fd, KCOV_DISABLE, 0);
+</code></pre></div>
+<p>During execution, the kernel writes the program counter (PC) of every executed basic block directly into the shared buffer. <code>syz-fuzzer</code> reads the buffer to evaluate whether new kernel code was reached.</p>
+<h4 id="section-92-heading-13">How KASAN Detects Memory Corruption</h4>
+<p><strong>KASAN (Kernel Address Sanitizer)</strong> is the primary bug detection oracle for kernel fuzzing (<code>CONFIG_KASAN=y</code>):</p>
+<ul>
+<li><strong>1:8 Shadow Memory</strong>: Every 8 bytes of kernel address space are mapped to 1 byte of shadow memory residing at <code>0xffffed0000000000</code> (on x86_64).</li>
+<li><strong>Redzones</strong>: The SLUB allocator places poisoned &#34;redzone&#34; bytes around every heap allocation.</li>
+<li><strong>Inline Checks</strong>: The compiler injects validation checks before every load and store. If a kernel thread attempts to read or write into a redzone or freed chunk, KASAN immediately halts execution and prints a comprehensive bug report detailing the allocation stack trace, free stack trace, and faulting instruction.</li>
+</ul>
+<h3 id="section-92-heading-14">Understanding Syzlang: Declarative System Call Modeling</h3>
+<p>Fuzzers cannot discover deep kernel vulnerabilities if 99.9% of generated inputs are rejected at the syscall entry point due to invalid types. Syzkaller solves this with <strong>Syzlang</strong>, a domain-specific description language defined in <code>sys/$OS/*.txt</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text"># Syzlang Example: Modeling Socket &amp; Network Syscalls
+resource sock_fd[int32]
+
+socket(domain flags[socket_domain], type flags[socket_type], proto int32) sock_fd
+bind(fd sock_fd, addr ptr[in, sockaddr_in], addrlen len[addr])
+connect(fd sock_fd, addr ptr[in, sockaddr_in], addrlen len[addr])
+sendto(fd sock_fd, buf ptr[in, array[int8]], len len[buf], flags flags[send_flags], addr ptr[in, sockaddr_in], addrlen len[addr])
+close(fd sock_fd)
+
+socket_domain = AF_INET, AF_INET6, AF_NETLINK, AF_PACKET, AF_UNIX
+socket_type = SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SOCK_SEQPACKET
+
+sockaddr_in {
+    sin_family  flags[socket_domain]
+    sin_port    int16be
+    sin_addr    ipv4_addr
+    sin_zero    array[int8, 8]
+}
+</code></pre></div>
+<h4 id="section-92-heading-15">Why Syzlang is Powerful:</h4>
+<ul>
+<li><strong>Resources (</strong><strong><code>resource sock_fd</code></strong><strong>)</strong>: Tells Syzkaller that <code>socket()</code> produces a resource (<code>sock_fd</code>), and <code>bind()</code>, <code>connect()</code>, and <code>close()</code> require that resource. Syzkaller automatically chains dependent calls together!</li>
+<li><strong>Pointers &amp; Structs (</strong><strong><code>ptr[in, sockaddr_in]</code></strong><strong>)</strong>: Syzkaller automatically allocates valid virtual memory buffers in the executor process, populates the <code>sockaddr_in</code> struct fields with valid types, and passes the allocated pointer to the syscall.</li>
+<li><strong>Length Linking (</strong><strong><code>len[addr]</code></strong><strong>)</strong>: Automatically ties buffer lengths to the size of the referenced structure, eliminating trivial length validation failures.</li>
+</ul>
+<h3 id="section-92-heading-16">What is syzbot? Continuous Automated Kernel Fuzzing</h3>
+<p><a href="https://syzkaller.appspot.com/upstream" target="_blank" rel="noopener noreferrer">syzbot</a> is Google&#39;s massive continuous automated fuzzing infrastructure:</p>
+<ul>
+<li>It continuously compiles upstream Linux, Android, NetBSD, FreeBSD, and OpenBSD kernels.</li>
+<li>Runs thousands of parallel virtual machines 24/7 using Syzkaller.</li>
+<li>Automatically reports bugs to the Linux Kernel Mailing List (LKML), tracks proposed patches, verifies fixes, and tests commit regressions.</li>
+<li>To date, <strong>syzbot has discovered and helped fix more than 5,000 Linux kernel vulnerabilities</strong>.</li>
+</ul>
+<h3 id="section-92-heading-17">Setting Up Syzkaller</h3>
+<p>Install prerequisite packages:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt update
+sudo apt install make gcc flex bison libncurses-dev libelf-dev libssl-dev bc
+</code></pre></div>
+<p>Install and configure the Go language:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">wget https://go.dev/dl/go1.24.0.linux-amd64.tar.gz
+tar -xf go1.24.0.linux-amd64.tar.gz
+export GOROOT=`pwd`/go
+export PATH=$GOROOT/bin:$PATH
+export GOTOOLCHAIN=auto
+</code></pre></div>
+<p>Download and build Syzkaller:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/google/syzkaller
+cd syzkaller
+make
+</code></pre></div>
+<p>The compiled binaries will be available in the <code>bin/</code> directory (<code>syz-manager</code>, <code>syz-fuzzer</code>, <code>syz-executor</code>, etc.).</p>
+<h3 id="section-92-heading-18">Quick-Start Automated Helper Scripts (How-To Guide)</h3>
+<p>The source material included automation scripts for the environment setup shown below. You can run these either directly on your host machine (Linux/WSL2) or use the pre-configured environment in the VM:</p>
+<h4 id="section-92-heading-19">Workflow Summary</h4>
+<ol type="1">
+<li><strong>Script 1 (</strong><strong><code>setup_syzkaller.sh</code></strong><strong>)</strong>: Installs dependencies (GCC, QEMU, BC), sets up Go 1.24, and compiles Syzkaller.</li>
+<li><strong>Script 2 (</strong><strong><code>build_kernel.sh</code></strong><strong>)</strong>: Downloads Linux 6.10.9, applies Syzkaller instrumentation (KASAN, KCOV), and compiles <code>bzImage</code> + <code>vmlinux</code>.</li>
+<li><strong>Script 3 (</strong><strong><code>run_syzkaller.sh</code></strong><strong>)</strong>: Generates <code>test_fuzz.cfg</code> with absolute paths dynamically resolved and launches <code>syz-manager</code>.</li>
+<li><strong>Pre-Built Workshop VM</strong>: On your workshop VM, all scripts, dependencies, pre-compiled kernels (<code>linux-6.10.11</code>, <code>linux-6.10.11_dvkm</code>), Debian rootfs images, and Syzkaller are already pre-installed and configured. You can execute <code>run_syzkaller.sh</code> directly!</li>
+</ol>
+<h4 id="section-92-heading-20">Script 1: Setup Syzkaller Environment (<strong>setup_syzkaller.sh</strong>)</h4>
+<p>Run this script to install all packages, configure Go, and build Syzkaller:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cat &lt;&lt; &#39;EOF&#39; &gt; setup_syzkaller.sh
+#!/bin/bash
+# Step 1: Install build prerequisites and build Syzkaller
+set -e
+
+echo &#34;[*] Installing build prerequisites, QEMU, and libraries...&#34;
+sudo apt update
+sudo apt install -y make gcc flex bison bc libncurses-dev libelf-dev libssl-dev dwarves xz-utils qemu-system-x86 openssh-client debootstrap
+
+echo &#34;[*] Setting up Go 1.24...&#34;
+if ! command -v go &amp;&gt; /dev/null || [ &#34;$(go version | grep -o &#39;go1\.2[4-9]&#39;)&#34; = &#34;&#34; ]; then
+    wget -c https://go.dev/dl/go1.24.0.linux-amd64.tar.gz
+    rm -rf ./go &amp;&amp; tar -xf go1.24.0.linux-amd64.tar.gz
+    export GOROOT=$(pwd)/go
+    export PATH=$GOROOT/bin:$PATH
+fi
+
+echo &#34;[*] Cloning and compiling Syzkaller...&#34;
+if [ ! -d &#34;syzkaller/.git&#34; ]; then
+    git clone https://github.com/google/syzkaller.git
+fi
+cd syzkaller
+make -j$(nproc)
+
+echo &#34;[+] Syzkaller binaries successfully compiled!&#34;
+ls -lh bin/syz-manager bin/syz-fuzzer bin/syz-executor
+EOF
+chmod +x setup_syzkaller.sh
+./setup_syzkaller.sh
+</code></pre></div>
+<h4 id="section-92-heading-21">Script 2: Automated Kernel Compilation (<strong>build_kernel.sh</strong>)</h4>
+<p>Run this script to download Linux 6.10.9, configure KCOV/KASAN, and compile <strong>bzImage</strong> and <strong>vmlinux</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cat &lt;&lt; &#39;EOF&#39; &gt; build_kernel.sh
+#!/bin/bash
+# Step 2: Download and compile instrumented Linux kernel
+set -e
+
+KERNEL_VER=&#34;6.10.9&#34;
+
+echo &#34;=== [1/5] Downloading Linux Kernel ${KERNEL_VER} ===&#34;
+if [ ! -f &#34;linux-${KERNEL_VER}.tar.gz&#34; ] &amp;&amp; [ ! -d &#34;linux-${KERNEL_VER}&#34; ]; then
+    wget -c &#34;https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/snapshot/linux-${KERNEL_VER}.tar.gz&#34;
+fi
+
+if [ ! -d &#34;linux-${KERNEL_VER}&#34; ]; then
+    echo &#34;[*] Extracting linux-${KERNEL_VER}.tar.gz...&#34;
+    tar -zxvf &#34;linux-${KERNEL_VER}.tar.gz&#34;
+fi
+
+cd &#34;linux-${KERNEL_VER}&#34;
+export KERNEL=$(pwd)
+
+echo &#34;=== [2/5] Generating Default Kernel Configurations ===&#34;
+make defconfig
+make kvm_guest.config
+
+echo &#34;=== [3/5] Applying Syzkaller Instrumentation Options ===&#34;
+cat &lt;&lt; &#39;CONFIG_EOF&#39; &gt;&gt; .config
+# Coverage collection
+CONFIG_KCOV=y
+CONFIG_KCOV_INSTRUMENT_ALL=y
+CONFIG_KCOV_ENABLE_COMPARISONS=y
+CONFIG_DEBUG_FS=y
+
+# Sanitizers &amp; Memory Leak Detection
+CONFIG_KASAN=y
+CONFIG_KASAN_INLINE=y
+CONFIG_DEBUG_KMEMLEAK=y
+
+# Debugging Symbols (BTF disabled to bypass pahole/dwarves requirement)
+CONFIG_DEBUG_INFO=y
+CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
+CONFIG_DEBUG_INFO_BTF=n
+
+# Kernel Bitness &amp; Syscalls
+CONFIG_KALLSYMS=y
+CONFIG_KALLSYMS_ALL=y
+
+# Network Interface &amp; Namespaces
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE=&#34;net.ifnames=0&#34;
+CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_MEMCG=y
+
+# Disable ASLR for reproducible coverage
+# CONFIG_RANDOMIZE_BASE is not set
+CONFIG_EOF
+
+echo &#34;=== [4/5] Updating Config Non-Interactively ===&#34;
+make olddefconfig
+
+echo &#34;=== [5/5] Compiling bzImage and vmlinux ($(nproc) cores) ===&#34;
+make -j$(nproc) bzImage
+make -j$(nproc) vmlinux
+
+echo &#34;========================================================&#34;
+echo &#34;[+] Kernel build completed successfully!&#34;
+echo &#34;    bzImage: $(pwd)/arch/x86/boot/bzImage&#34;
+echo &#34;    vmlinux: $(pwd)/vmlinux&#34;
+echo &#34;========================================================&#34;
+EOF
+chmod +x build_kernel.sh
+./build_kernel.sh
+</code></pre></div>
+<h4 id="section-92-heading-22">Script 3: Auto-Config &amp; Launch Syzkaller (<strong>run_syzkaller.sh</strong>)</h4>
+<p>Run this script to auto-generate the Syzkaller JSON config with absolute paths and launch <strong>syz-manager</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cat &lt;&lt; &#39;EOF&#39; &gt; run_syzkaller.sh
+#!/bin/bash
+# Step 3: Configure and launch Syzkaller fuzzing
+set -e
+
+WORKDIR=&#34;$(pwd)/workdir&#34;
+KERNEL_DIR=&#34;${KERNEL:-$(pwd)/linux-6.10.9}&#34;
+IMAGE_DIR=&#34;${IMAGE:-$(pwd)/image}&#34;
+SYZKALLER_DIR=&#34;$(pwd)/syzkaller&#34;
+
+mkdir -p syzkallerconfigs &#34;${WORKDIR}&#34;
+
+cat &lt;&lt; CFG_EOF &gt; syzkallerconfigs/test_fuzz.cfg
+{
+    &#34;target&#34;: &#34;linux/amd64&#34;,
+    &#34;http&#34;: &#34;127.0.0.1:56741&#34;,
+    &#34;workdir&#34;: &#34;${WORKDIR}&#34;,
+    &#34;kernel_obj&#34;: &#34;${KERNEL_DIR}&#34;,
+    &#34;image&#34;: &#34;${IMAGE_DIR}/bullseye.img&#34;,
+    &#34;sshkey&#34;: &#34;${IMAGE_DIR}/bullseye.id_rsa&#34;,
+    &#34;syzkaller&#34;: &#34;${SYZKALLER_DIR}&#34;,
+    &#34;procs&#34;: 2,
+    &#34;type&#34;: &#34;qemu&#34;,
+    &#34;vm&#34;: {
+        &#34;count&#34;: 1,
+        &#34;cpu&#34;: 1,
+        &#34;mem&#34;: 2048,
+        &#34;kernel&#34;: &#34;${KERNEL_DIR}/arch/x86/boot/bzImage&#34;
+    }
+}
+CFG_EOF
+
+echo &#34;[*] Starting syz-manager...&#34;
+echo &#34;[*] Open Web Dashboard at: http://127.0.0.1:56741&#34;
+cd &#34;${SYZKALLER_DIR}&#34;
+./bin/syz-manager -config=../syzkallerconfigs/test_fuzz.cfg
+EOF
+chmod +x run_syzkaller.sh
+./run_syzkaller.sh
+</code></pre></div>
+<aside class="source-note"><p><strong>Note for Workshop VM Attendees:</strong> On your workshop VMware virtual machine, all compilation tools, QEMU, Go, Syzkaller, pre-compiled instrumented kernels (`linux-6.10.11` and `linux-6.10.11_dvkm`), Debian rootfs, and Syzkaller helper scripts are <strong>already pre-installed</strong> in <code>/usr/local/bin/</code> and <code>~/fuzzing_training/kernel_fuzzing/</code>. You can execute <code>run_syzkaller.sh</code> directly without recompiling!</p>
+</aside>
+
+
+      </section><section class="course-section" id="section-93"><div class="section-meta">EXPLANATION</div><h2>Compiling the Linux Kernel to Fuzz with Syzkaller</h2><aside class="editor-note"><strong>Kernel configuration and exact revisions</strong><p>The workshop pins an older kernel to match its prebuilt exercises. Preserve that pairing for reproduction. For a new campaign use the matching syzkaller documentation and record kernel commit, .config, compiler, syzkaller commit, image, and QEMU arguments. Debug-info options differ by kernel version; run olddefconfig and inspect the resulting .config rather than assuming every requested symbol stayed enabled.</p></aside>
+        <p>We need to enable code coverage for linux kernel and need to setup various configuration options which will help us in fuzzing, finding crashes and debugging.</p>
+<h3 id="section-93-heading-1">Downloading Linux kernel Source code</h3>
+<aside class="source-note"><p><strong>Important for WSL2 / Windows Users:</strong> Always extract and build the Linux kernel inside your native Linux ext4 filesystem (e.g. <code>~/fuzzing_work/</code>), <strong>never</strong> on a Windows-mounted NTFS drive like <code>/mnt/c/</code> or <code>/mnt/d/</code>. Windows NTFS is case-insensitive, which causes Linux kernel compilation to fail due to colliding filenames with differing letter case (e.g., <code>xt_TCPMSS.c</code> and <code>xt_tcpmss.c</code>).</p>
+</aside>
+<p>We can download the required tar file from: <a href="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git" target="_blank" rel="noopener noreferrer">https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git</a></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">wget https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/snapshot/linux-6.10.9.tar.gz
+tar -zxvf linux-6.10.9.tar.gz
+cd linux-6.10.9
+export KERNEL=$(pwd)
+</code></pre></div>
+<p>Alternatively, you can clone the kernel source via Git; however, stable release tarballs provide maximum build reproducibility.</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone --branch v6.2 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $KERNEL
+</code></pre></div>
+<h3 id="section-93-heading-2">Generating kernel config file</h3>
+<p>We need to generate kernel config file so that we can enable options for code coverage like KCOV, fuzzing and crash discovery like KASAN etc. Generate default kernel configs using following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd $KERNEL
+make defconfig
+make kvm_guest.config
+</code></pre></div>
+<p>Customized config for fuzzing, open .config file with following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">vi .config
+</code></pre></div>
+<p>Now add following to enable coverage collection:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_KCOV=y
+CONFIG_KCOV_INSTRUMENT_ALL=y
+CONFIG_KCOV_ENABLE_COMPARISONS=y
+CONFIG_DEBUG_FS=y
+</code></pre></div>
+<p>Enable KASAN</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_KASAN=y
+CONFIG_KASAN_INLINE=y
+</code></pre></div>
+<p>To enable Kernel Memory Leak Detector (KMEMLEAK), append:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_DEBUG_KMEMLEAK=y
+</code></pre></div>
+<p>If you want to check code coverage in web interface add following (disabling BTF avoids requiring <strong>pahole</strong> / <strong>dwarves</strong> during build):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_DEBUG_INFO=y
+CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
+CONFIG_DEBUG_INFO_BTF=n
+</code></pre></div>
+<p>For detecting enabled syskalls and kernel bitness:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_KALLSYMS=y
+CONFIG_KALLSYMS_ALL=y
+</code></pre></div>
+<p>Disable ASLR(Randomize base) by adding # before it.</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># CONFIG_RANDOMIZE_BASE is not set
+</code></pre></div>
+<p>IMPORTANT: Disable predictable network interface name mechanism else you will face issue while running syzkaller. use following:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE=&#34;net.ifnames=0&#34;
+</code></pre></div>
+<h3 id="section-93-heading-3">Following are optional to enable when you get experience with kernel fuzzing</h3>
+<p>To enforce strict VM sandboxing and process isolation:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_MEMCG=y
+</code></pre></div>
+<p>Fault injection configs:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_FAULT_INJECTION=y
+CONFIG_FAULT_INJECTION_DEBUG_FS=y
+CONFIG_FAULT_INJECTION_USERCOPY=y
+CONFIG_FAILSLAB=y
+CONFIG_FAIL_PAGE_ALLOC=y
+CONFIG_FAIL_MAKE_REQUEST=y
+CONFIG_FAIL_IO_TIMEOUT=y
+CONFIG_FAIL_FUTEX=y
+</code></pre></div>
+<p>Debugging Configs:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_LOCKDEP=y
+CONFIG_PROVE_LOCKING=y
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_PROVE_RCU=y
+CONFIG_DEBUG_VM=y
+CONFIG_REFCOUNT_FULL=y
+CONFIG_FORTIFY_SOURCE=y
+CONFIG_HARDENED_USERCOPY=y
+CONFIG_LOCKUP_DETECTOR=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_HARDLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_WQ_WATCHDOG=y
+</code></pre></div>
+<p>To increase the hang timeout threshold and minimize false-positive lockup reports:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=140
+CONFIG_RCU_CPU_STALL_TIMEOUT=100
+</code></pre></div>
+<h3 id="section-93-heading-4">reference:</h3>
+<p><a href="https://github.com/google/syzkaller/blob/master/docs/linux/kernel_configs.md" target="_blank" rel="noopener noreferrer">https://github.com/google/syzkaller/blob/master/docs/linux/kernel_configs.md</a></p>
+<aside class="source-note"><p><strong>Note:</strong> A minimal, pre-tested kernel configuration is provided in the workshop workspace for faster compilation.</p>
+</aside>
+<p>Update config non-interactively:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">make olddefconfig
+</code></pre></div>
+<h3 id="section-93-heading-5">Build Linux Kernel</h3>
+<p>Compile the instrumented kernel using:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">make -j`nproc`
+</code></pre></div>
+<p>This will give <em>vmlinux</em> (kernel binary) and <em>bzimage</em> (packed kernel image) binaries</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">ls $KERNEL/vmlinux
+# sample output - $KERNEL/vmlinux
+ls $KERNEL/arch/x86/boot/bzImage
+# sample output - $KERNEL/arch/x86/boot/bzImage
+</code></pre></div>
+<aside class="source-note"><p><strong>Automated Alternative:</strong> If you prefer to automate downloading, configuring, and compiling the kernel rather than executing commands step-by-step, run <code>./build_kernel.sh</code> (Script 2 in the <strong>Quick-Start Automated Helper Scripts</strong> section). </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-94"><div class="section-meta">EXPLANATION</div><h2>Creating a Virtual Machine for Fuzzing with QEMU</h2>
+        <p>Install debootstrap with following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install debootstrap
+</code></pre></div>
+<p>Create a debian image:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir image
+cd image
+export IMAGE=$(pwd)
+wget https://raw.githubusercontent.com/google/syzkaller/master/tools/create-image.sh -O create-image.sh
+chmod +x create-image.sh
+./create-image.sh
+</code></pre></div>
+<p>This will create bullseye.img disk image.</p>
+<p>If you want to create any other Linux Image like buster,stretch, sid you can specify it with –distribution option:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./create-image.sh --distribution buster
+</code></pre></div>
+<ul>
+<li><strong>Reference: </strong><a href="https://github.com/google/syzkaller/blob/master/docs/linux/setup_ubuntu-host_qemu-vm_x86-64-kernel.md" target="_blank" rel="noopener noreferrer">Syzkaller Setup Guide: Ubuntu Host / QEMU VM / x86_64 Kernel</a></li>
+</ul>
+<h3 id="section-94-heading-1">Installing QEMU</h3>
+<p>Install QEMU and virtualization prerequisites:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install qemu-system-x86
+</code></pre></div>
+<p>Add your current user to the <code>kvm</code> system group:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo usermod -a -G kvm test
+sudo chmod 666 /dev/kvm
+</code></pre></div>
+<p>Let verify that our compiled kernel is working with qemu and we can connect using ssh:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">qemu-system-x86_64 \
+	-m 2G \
+	-smp 2 \
+	-kernel $KERNEL/arch/x86/boot/bzImage \
+	-append &#34;console=ttyS0 root=/dev/sda earlyprintk=serial net.ifnames=0&#34; \
+	-drive file=$IMAGE/bullseye.img,format=raw \
+	-net user,host=10.0.2.10,hostfwd=tcp:127.0.0.1:10021-:22 \
+	-net nic,model=e1000 \
+	-enable-kvm \
+	-nographic \
+	-pidfile vm.pid \
+	2&gt;&amp;1 | tee vm.log
+</code></pre></div>
+<p>Verify SSH connectivity to the running guest VM in a separate terminal window:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">ssh -i $IMAGE/bullseye.id_rsa -p 10021 -o &#34;StrictHostKeyChecking no&#34; root@localhost
+</code></pre></div>
+<p>Here is what the active SSH session displays:</p>
+<p><img src="img/4f4463292b4bea85.png" alt="syzkaller QEMU " loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syzkaller QEMU " width="1320" height="697"></p>
+<p>It means everything is working fine and now we can move to fuzzing.</p>
+
+
+      </section><section class="course-section" id="section-95"><div class="section-meta">EXPLANATION</div><h2>Fuzzing the Linux Kernel with Syzkaller</h2>
+        <p>If you check inside syzkaller/bin directory, Syzkaller comes with various tools like syz-manager,syz-repro,syz-prog2c, syz-mutate etc. Each of this tool has a specific function. <strong><code>syz-manager</code></strong> orchestrates the overall fuzzing campaign, manages VM instances, triages crashes, and coordinates test execution (<code>syz-repro</code> automates reproduction, <code>syz-prog2c</code> converts crashes into standalone C code, and <code>syz-mutate</code> generates mutations).</p>
+<h3 id="section-95-heading-1">Syzkaller config file</h3>
+<p>For each fuzzing campaign, we need to create a config file which will have details on target arch, http urls, kernel image locations etc. A simple config file looks like below:</p>
+<aside class="source-note"><p><strong>Path Requirement Note:</strong> Syzkaller JSON configuration requires full absolute paths (e.g. <code>/home/test/fuzzing_training/kernel_fuzzing/...</code>). Do not use the shell <code>~</code> tilde shorthand in the JSON configuration, as JSON parsers do not expand tildes.</p>
+</aside>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="json" class="language-json">{
+        &#34;target&#34;: &#34;linux/amd64&#34;,
+        &#34;http&#34;: &#34;127.0.0.1:56741&#34;,
+        &#34;workdir&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller/workdir&#34;,
+        &#34;kernel_obj&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11&#34;,
+        &#34;image&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.img&#34;,
+        &#34;sshkey&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.id_rsa&#34;,
+        &#34;syzkaller&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller&#34;,
+        &#34;procs&#34;: 8,
+        &#34;type&#34;: &#34;qemu&#34;,
+        &#34;vm&#34;: {
+                &#34;count&#34;: 4,
+                &#34;kernel&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11/arch/x86/boot/bzImage&#34;,
+                &#34;cpu&#34;: 2,
+                &#34;mem&#34;: 2048
+        }
+}
+</code></pre></div>
+<h3 id="section-95-heading-2">Creating Manager Config for Syzkaller</h3>
+<p>Create a dedicated directory for your Syzkaller configuration files (pre-created in <code>~/fuzzing_training/kernel_fuzzing/syzkallerconfigs/</code>):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir -p syzkallerconfigs
+</code></pre></div>
+<p>Create or view the configuration file:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cat test_fuzz.cfg
+{
+        &#34;target&#34;: &#34;linux/amd64&#34;,
+        &#34;http&#34;: &#34;127.0.0.1:56741&#34;,
+        &#34;workdir&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller/workdir&#34;,
+        &#34;kernel_obj&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11&#34;,
+        &#34;image&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.img&#34;,
+        &#34;sshkey&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.id_rsa&#34;,
+        &#34;syzkaller&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller&#34;,
+        &#34;procs&#34;: 8,
+        &#34;type&#34;: &#34;qemu&#34;,
+        &#34;vm&#34;: {
+                &#34;count&#34;: 4,
+                &#34;kernel&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11/arch/x86/boot/bzImage&#34;,
+                &#34;cpu&#34;: 2,
+                &#34;mem&#34;: 2048
+        }
+}
+</code></pre></div>
+<h3 id="section-95-heading-3">Fuzzing the Kernel with Syzkaller</h3>
+<p>Navigate to the Syzkaller directory and launch <code>syz-manager</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./bin/syz-manager -config=../syzkallerconfigs/test_fuzz.cfg
+</code></pre></div>
+<aside class="source-note"><p><strong>Automated Alternative:</strong> To auto-generate <code>test_fuzz.cfg</code> with your local directory paths dynamically resolved and launch <code>syz-manager</code>, run <code>./run_syzkaller.sh</code> (Script 3 in the <strong>Quick-Start Automated Helper Scripts</strong> section). </p>
+</aside>
+<aside class="source-note"><p><strong>Resource Tuning &amp; Web Dashboard:</strong></p>
+<ul>
+<li><strong>Resource Constraints:</strong> If running in a resource-constrained VM, adjust <code>&quot;count&quot;: 1</code>, <code>&quot;cpu&quot;: 1</code>, and <code>&quot;procs&quot;: 2</code> in <code>test_fuzz.cfg</code> for smooth performance.</li>
+<li><strong>Live Web Dashboard:</strong> Open <code>http://localhost:56741</code> in your browser to monitor real-time execution rates, active syscalls, corpus growth, and coverage graphs.</li>
+</ul>
+</aside>
+<p>Syzkaller initializes the VM workers and begins generating system call programs:</p>
+<p><img src="img/db864ddacbb85706.png" alt="syzkaller working" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syzkaller working" width="1143" height="719"></p>
+<h3 id="section-95-heading-4">How to add and compile a custom kernel module in linux</h3>
+<p>Now that we know how to setup environment for kernel fuzzing, create image, build and install syzkaller, its time for us to try to fuzz a simple linux kernel module. for this we will use Damn_Vulnerable_Kernel_Module which is a vulnerable kernel module containing lot of vulnerabilities.</p>
+<ul>
+<li><strong>Target Repository: </strong><a href="https://github.com/hardik05/Damn_Vulnerable_Kernel_Module" target="_blank" rel="noopener noreferrer">Damn Vulnerable Kernel Module (DVKM)</a></li>
+</ul>
+<p>Let&#39;s copy dvkm.c file to $KERNEL/lib/dvkm.c, then open $KERNEL/lib/Makefile and add following lines to compile dvkm as kernel module:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">obj-y += dvkm.o
+</code></pre></div>
+<p>Compile the updated kernel with the module included:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd $KERNEL
+make -j`nproc` 
+</code></pre></div>
+<p>This will take sometime based on your system configuration. Once done, you will have <strong>vmlinux/bzImage</strong> files.</p>
+<h3 id="section-95-heading-5">How to fuzz it?</h3>
+<p>Before we fuzz, we need to write syscall description for our dvkm module so that syzkaller can fuzz it. Navigate to <code>syzkaller/sys/linux/</code>, create <code>dvkm.txt</code>, and define the module&#39;s system call descriptions:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">include &lt;linux/version.h&gt;
+include &lt;linux/kernel.h&gt;
+include &lt;linux/init.h&gt;
+include &lt;linux/module.h&gt;
+include &lt;linux/slab.h&gt;
+include &lt;linux/mm.h&gt;
+include &lt;linux/proc_fs.h&gt;
+include &lt;linux/uaccess.h&gt;
+include &lt;asm/uaccess.h&gt;
+
+# resource
+resource fd_dvkm[fd]
+
+# operations
+openat$dvkm(fd const[AT_FDCWD], dev ptr[in, string[&#34;/proc/dvkm&#34;]], flags flags[open_flags], mode flags[open_mode]) fd_dvkm
+ioctl$dvkm(fd fd_dvkm, cmd flags[dvkm_cmds], arg ptr[in, dvkm_obj])
+close$dvkm(fd fd_dvkm)
+
+dvkm_obj {
+	Data0	int32
+	Data1	int32
+	Data2	array[int8, 100]
+}
+
+#dvkm_cmds = 0xc0185002, 0xc0185003
+dvkm_cmds = 0xc0185000, 0xc0185001, 0xc0185002, 0xc0185003, 0xc0185004, 0xc0185005, 0xc0185006, 0xc0185007, 0xc0185008, 0xc0185009, 0xc018500a, 0xc018500b, 0xc018500c
+</code></pre></div>
+<p>Navigate to the Syzkaller root directory, re-generate system call definitions, and recompile:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">make bin/syz-extract
+./bin/syz-extract -os linux -arch amd64 -sourcedir $KERNEL sys/linux/dvkm.txt
+make generate
+make # this will re-build syzkaller with dvkm syscall definitions
+</code></pre></div>
+<h3 id="section-95-heading-6">How to enable only required syscalls?</h3>
+<p>We only want to fuzz syscalls used by our module and not every syscalls supported in linux as there are lot of syscalls in linux and we will spend considerable amount of time and resources on fuzzing them.its better we limit our syscalls to the one we want to fuzz. For such cases, we can modify config file and add syscalls which we want to enable. We can also disable syscalls we don&#39;t want to fuzz in config file.</p>
+<p>Updated Config (<strong>dvkm.cfg</strong> / <strong>dvkm_fuzz.cfg</strong>), which will only fuzz syscalls from dvkm:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="json" class="language-json">{
+	&#34;target&#34;: &#34;linux/amd64&#34;,
+	&#34;http&#34;: &#34;127.0.0.1:56741&#34;,
+	&#34;workdir&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller/workdir_dvkm&#34;,
+	&#34;kernel_obj&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11_dvkm&#34;,
+	&#34;image&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.img&#34;,
+	&#34;sshkey&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.id_rsa&#34;,
+	&#34;syzkaller&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller&#34;,
+	&#34;procs&#34;: 8,
+	&#34;type&#34;: &#34;qemu&#34;,
+	&#34;vm&#34;: {
+		&#34;count&#34;: 4,
+		&#34;kernel&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11_dvkm/arch/x86/boot/bzImage&#34;,
+		&#34;cpu&#34;: 2,
+		&#34;mem&#34;: 2048
+	},
+	&#34;enable_syscalls&#34;: [ &#34;openat$dvkm&#34;,&#34;ioctl$dvkm&#34;,&#34;close$dvkm&#34;]
+}
+</code></pre></div>
+<h3 id="section-95-heading-7">How to fuzz dvkm with syzkaller?</h3>
+<p>We can now use following command to begin fuzzing:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/kernel_fuzzing/syzkaller
+./bin/syz-manager -config=../syzkallerconfigs/dvkm.cfg
+# (Or use the helper script: run_syzkaller.sh)
+</code></pre></div>
+<p>After fuzzing for several minutes, Syzkaller detects and triages kernel crashes:</p>
+<p><img src="img/71fefa377e2f77cd.png" alt="syzkaller dvkm fuzzing" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syzkaller dvkm fuzzing" width="1344" height="874"></p>
+<h3 id="section-95-heading-8">Using the Syzkaller Web User Interface</h3>
+<p>While running, Syzkaller exposes an interactive web dashboard at <strong>http://127.0.0.1:56741/</strong>.</p>
+<p><img src="img/a68a7e4e5308f553.png" alt="Syzkaller webui" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Syzkaller webui" width="831" height="1030"></p>
+<p>The Web UI provides real-time campaign insights:</p>
+<ul>
+<li><strong>Status &amp; Execution Rate</strong>: Current VM health, executions per second, and corpus size.</li>
+<li><strong>Coverage &amp; Syscalls</strong>: Click <strong>Coverage</strong> to inspect kernel code coverage maps, or <strong>Syscalls</strong> to review coverage breakdown per system call.</li>
+<li><strong>Crash Triage Table</strong>: View crash descriptions, occurrence counts, timestamps, and whether automated reproducers were successfully synthesized.</li>
+<li><strong>Crash Logs &amp; Reports</strong>: Click on any crash description to view the raw execution log and kernel panic call trace.</li>
+</ul>
+<h3 id="section-95-heading-9">Reproducing and Triaging Kernel Crashes</h3>
+<p>Syzkaller automatically attempts to synthesize standalone C reproducers for discovered crashes. In the web dashboard, crashes with generated reproducers are marked accordingly:</p>
+<p><img src="img/ead774139562149b.png" alt="Syzkaller Web Dashboard Crash Table with C Reproducers" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Syzkaller Web Dashboard Crash Table with C Reproducers" width="875" height="265"></p>
+<p>Clicking on a crash entry displays the generated C reproducer code:</p>
+<p><img src="img/a222d7dfe850a6e.png" alt="Syzkaller Crash Detail View with Reproducer Code" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Syzkaller Crash Detail View with Reproducer Code" width="639" height="672"></p>
+<p>You can compile this standalone program with GCC, copy it to the QEMU guest VM using <code>scp</code>, and execute it to verify crash reproducibility.</p>
+<h4 id="section-95-heading-10">Manually Synthesizing a Reproducer with <code>syz-repro</code></h4>
+<p>Alternatively, you can manually trigger crash reproduction from the command line:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./bin/syz-repro -config=&lt;config file&gt; &lt;crash log file&gt;
+</code></pre></div>
+<p>For example:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./bin/syz-repro -config=../syzkallerconfigs/dvkm.cfg ~/workdir_dvkm/crashes/0336ef9a2d3cf2e607fdbfe41386fbf09354108e/log
+</code></pre></div>
+<p>Syzkaller will iteratively minimize the input program to isolate the minimal set of system calls required to trigger the panic:</p>
+<p><img src="img/b4dec5fdf65d17c2.png" alt="syz-repro Automated Testcase Minimization" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syz-repro Automated Testcase Minimization" width="1830" height="896"></p>
+<h4 id="section-95-heading-11">Converting Syzkaller Programs to C Source with <code>syz-prog2c</code></h4>
+<p>To convert the minimized execution trace (<code>repro.txt</code>) into portable C code, use <code>syz-prog2c</code> (specify <code>-arch amd64</code> or <code>-arch arm64</code> matching your target):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./bin/syz-prog2c -arch amd64 -prog repro.txt &gt; repro.c
+</code></pre></div>
+<p><img src="img/3746284d7aad2922.png" alt="syz-prog2c Standalone C Program Output" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syz-prog2c Standalone C Program Output" width="824" height="776"></p>
+<p>Compile the generated C reproducer:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gcc repro.c -o repro
+</code></pre></div>
+<p>Transfer the compiled <code>repro</code> binary to your QEMU virtual machine to trigger and analyze the crash deterministically.</p>
+
+
+      </section><section class="course-section" id="section-96"><div class="section-meta">EXPLANATION</div><h2>How to Debug Crashes with GDB and QEMU</h2>
+        <p>We can use QEMU and GDB to debug and analyze crashes. We need to add -s -S to the QEMU command line which will enable GDB debugging on port <strong>1234</strong> and stop at the start. Run following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">qemu-system-x86_64 \
+  -kernel $KERNEL/arch/x86/boot/bzImage \
+  -append &#34;console=ttyS0 root=/dev/sda debug earlyprintk=serial slub_debug=QUZ&#34; \
+  -hda $IMAGE/bullseye.img \
+  -net user,hostfwd=tcp::10021-:22 -net nic \
+  -enable-kvm \
+  -nographic \
+  -m 2G \
+  -smp 2 \
+  -s -S -pidfile vm.pid \
+  2&gt;&amp;1 | tee vm.log
+</code></pre></div>
+<p>After this VM will stop as we are giving -S option, we can use another terminal and run following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd $KERNEL
+gdb vmlinux
+target remote :1234
+hbreak start_kernel
+c
+</code></pre></div>
+<p>GDB successfully connects to the QEMU remote debugging stub on port 1234:</p>
+<h3 id="section-96-heading-1">Copying Reproducer to the QEMU VM</h3>
+<p>Transfer the compiled reproducer binary to the VM using <code>scp</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">scp -P 10021 -i $IMAGE/bullseye.id_rsa repro.c root@localhost:/root/
+</code></pre></div>
+<h3 id="section-96-heading-2">Compiling repro file</h3>
+<p>We can use gcc to compile repo C file:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gcc repro.c -o repro
+</code></pre></div>
+<p>This will give us <strong>repro</strong> which is an executable.</p>
+<h3 id="section-96-heading-3">Replicating and Debugging issue</h3>
+<p>After gdb stops at <strong>start_kernel</strong>, We can set a breakpoint on desired module function, for example to set  breakpoint on dvkm_ioctl, use following:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">b dvkm_ioctl
+</code></pre></div>
+<p>Now we can start ssh using the key as follows:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">ssh -i $IMAGE/bullseye.id_rsa -p 10021 -o &#34;StrictHostKeyChecking no&#34; root@localhost
+</code></pre></div>
+<p>We can run the repo file as:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./repro
+</code></pre></div>
+<p>GDB will break on <strong>dvkm_ioctl</strong> : <img src="img/ead23fc4e5edee43.png" alt="syzkaller gdb break" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syzkaller gdb break" width="1834" height="971"></p>
+<h3 id="section-96-heading-4">Root cause analysis</h3>
+<p>We can step in and follow the code using <strong>s and n command in GDB</strong> inside <strong>&#34;Integer_Overflow_IOCTL_Handler&#34;</strong> and we can see the parameter passed to it: <img src="img/8a3758aa11606596.png" alt="syzkaller integer overflow IOCTL" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syzkaller integer overflow IOCTL" width="841" height="440"></p>
+<p>We can see that it tries to allocate a very large memory and it failed, so we get following crash: <img src="img/dacb826a05ce21e7.png" alt="syzkaller crash" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: syzkaller crash" width="984" height="998"></p>
+<p>This way we can debug kernel issues with the help of GDB.</p>
+
+
+      </section><section class="course-section" id="section-97"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 21: Kernel-module fuzzing and debugging</h2>
+        <p><strong>What this example demonstrates: Learn how to configure Syzkaller for Linux kernel fuzzing, trigger crashes in DVKM, and debug root causes using QEMU and GDB.</strong></p>
+
+<ol type="1">
+<li>Run Syzkaller on your guest VM to fuzz the Damn Vulnerable Kernel Module (<code>dvkm.ko</code>) or bootstrap with the enriched corpus.</li>
+<li>Monitor real-time execution, coverage, and crashes on the Syzkaller Web UI (<code>http://127.0.0.1:56741</code>).</li>
+<li>Extract the minimized C reproducer generated by <code>syz-repro</code> / <code>syz-prog2c</code>.</li>
+<li>Attach GDB to the QEMU kernel instance on port 1234, set a breakpoint on <code>dvkm_ioctl</code>, and execute the reproducer to trace the faulting memory instruction.</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-98"><div class="section-meta">WALKTHROUGH</div><h2>Example 21 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-98-heading-1">1. Launching Syzkaller Campaign</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># Navigate to syzkaller root and run manager with DVKM config
+cd ~/fuzzing_training/kernel_fuzzing/syzkaller
+syz-manager -config=../syzkallerconfigs/dvkm.cfg
+# Alternatively, you can use the pre-configured helper script:
+# run_syzkaller.sh
+</code></pre></div>
+<h3 id="section-98-heading-2">2. Monitoring &amp; Reproducing</h3>
+<ul>
+<li>Open <strong>http://127.0.0.1:56741</strong> in your browser.</li>
+<li>When a crash is detected (e.g., <code>KASAN: slab-out-of-bounds in dvkm_ioctl</code>), click the crash entry and save the generated <code>repro.c</code>.</li>
+</ul>
+<p>Compile the standalone reproducer using <code>gcc</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gcc repro.c -o repro
+</code></pre></div>
+<h3 id="section-98-heading-3">3. Interactive Debugging with QEMU and GDB</h3>
+<p>In <strong>Terminal 1</strong>, start QEMU with GDB stub enabled (<code>-s -S</code>):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">qemu-system-x86_64 \
+  -kernel $KERNEL/arch/x86/boot/bzImage \
+  -append &#34;console=ttyS0 root=/dev/sda debug earlyprintk=serial slub_debug=QUZ&#34; \
+  -hda $IMAGE/bullseye.img \
+  -net user,hostfwd=tcp::10021-:22 -net nic \
+  -enable-kvm -nographic -m 2G -smp 2 \
+  -s -S -pidfile vm.pid
+</code></pre></div>
+<p>In <strong>Terminal 2</strong>, connect GDB and set module breakpoints:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd $KERNEL
+gdb vmlinux -ex &#34;target remote :1234&#34; -ex &#34;b dvkm_ioctl&#34; -ex &#34;c&#34;
+</code></pre></div>
+<p>In <strong>Terminal 3</strong>, copy and execute the reproducer in the VM:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">scp -P 10021 -i $IMAGE/bullseye.id_rsa repro root@localhost:/root/
+ssh -i $IMAGE/bullseye.id_rsa -p 10021 -o &#34;StrictHostKeyChecking no&#34; root@localhost &#34;/root/repro&#34;
+</code></pre></div>
+<p>GDB will break directly at <code>dvkm_ioctl</code>, allowing you to inspect registers, stack frames, and the corrupting payload.</p>
+
+
+      </div></details></section><section class="course-section" id="section-99"><div class="section-meta">EXPLANATION</div><h2>How to Replicate Old Issues with Corpus</h2><aside class="editor-note"><strong>Reusing old corpora</strong><p>A corpus from another kernel revision or syscall description set may contain unsupported or irrelevant programs. Preserve the original corpus, import a copy into the matching environment, and verify that useful coverage is reached. Reproducing an old issue still requires the relevant kernel code and configuration.</p></aside>
+        <p>Now that we know how to fuzz linux kernel modules with syzkaller, let&#39;s try to find some old bugs. We will download corpus and use it to find old crashes. We can bootstrap our campaign using the pre-generated <a href="https://github.com/cmu-pasta/linux-kernel-enriched-corpus" target="_blank" rel="noopener noreferrer">CMU PASTA Linux Kernel Enriched Corpus</a>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir -p linux_kernel_fuzz_corpus
+cd linux_kernel_fuzz_corpus
+wget https://github.com/cmu-pasta/linux-kernel-enriched-corpus/releases/download/latest/corpus.db
+</code></pre></div>
+<p>Copy this <code>corpus.db</code> into your Syzkaller <code>workdir/</code>. Below is the comprehensive Syzkaller configuration file (<code>my_linux.cfg</code>) configured for full-kernel system call fuzzing:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="json" class="language-json">{
+	&#34;target&#34;: &#34;linux/amd64&#34;,
+	&#34;http&#34;: &#34;127.0.0.1:56741&#34;,
+	&#34;workdir&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller/workdir&#34;,
+	&#34;kernel_obj&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11&#34;,
+	&#34;image&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.img&#34;,
+	&#34;sshkey&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/image/bullseye.id_rsa&#34;,
+	&#34;syzkaller&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/syzkaller&#34;,
+	&#34;procs&#34;: 8,
+	&#34;type&#34;: &#34;qemu&#34;,
+	&#34;vm&#34;: {
+		&#34;count&#34;: 4,
+		&#34;kernel&#34;: &#34;/home/test/fuzzing_training/kernel_fuzzing/linux-6.10.11/arch/x86/boot/bzImage&#34;,
+		&#34;cpu&#34;: 2,
+		&#34;mem&#34;: 2048
+	}
+}
+</code></pre></div>
+<p>Launch Syzkaller with this configuration:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/kernel_fuzzing/syzkaller
+syz-manager -config=../syzkallerconfigs/my_linux.cfg
+</code></pre></div>
+<p>You can maintain specialized configuration files for different subsystems (e.g., networking, filesystem, IPC). With the enriched seed corpus, Syzkaller rapidly triggers and documents deep kernel bugs within minutes.</p>
+
+
+      </section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://github.com/google/syzkaller/blob/master/docs/linux/setup.md" target="_blank" rel="noopener noreferrer">Syzkaller Linux setup</a></li><li><a href="https://github.com/google/syzkaller/blob/master/docs/linux/setup_ubuntu-host_qemu-vm_x86-64-kernel.md" target="_blank" rel="noopener noreferrer">QEMU / x86-64 setup</a></li><li><a href="https://github.com/google/syzkaller/blob/master/docs/linux/kernel_configs.md" target="_blank" rel="noopener noreferrer">Kernel config reference</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>For these targets, the testcase is only one part of the reproducer. The architecture, filesystem, kernel configuration, guest image and exact tool revisions can determine whether the same behavior is reachable.</p></section><label class="complete"><input type="checkbox" data-module="8"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-08.html"><small>Previous chapter</small><span>Other engines, languages &amp; continuous fuzzing</span></a><a href="lesson-10.html"><small>Next chapter</small><span>Automation, reporting &amp; the lessons I would carry forward</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

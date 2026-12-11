@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">Google Syzkaller: Linux Kernel Fuzzing Architecture</text>
+    <text x="0" y="40" class="t-sub">Host syz-manager supervises isolated QEMU/KVM virtual machines executing mutated syscall sequences</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <!-- LEFT: Host System -->
+    <g transform="translate(0, 0)">
+      <rect width="445" height="380" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+      <rect width="445" height="28" rx="8" fill="#0284c7"/>
+      <text x="16" y="19" class="card-h" fill="#ffffff">Host System (syz-manager Supervisor &amp; Orchestrator)</text>
+
+      <!-- Server Rack Box -->
+      <g transform="translate(18, 42)">
+        <rect width="408" height="65" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+        <circle cx="20" cy="22" r="4" fill="#16a34a"/>
+        <circle cx="32" cy="22" r="4" fill="#0284c7"/>
+        <circle cx="44" cy="22" r="4" fill="#d97706"/>
+        <text x="56" y="26" class="f-mono" font-size="11px" font-weight="700" fill="#0284c7">syz-manager (Go Master Process)</text>
+
+        <circle cx="20" cy="46" r="4" fill="#16a34a"/>
+        <text x="32" y="50" class="f-mono" font-size="10.5px" fill="#0f172a">Corpus DB (corpus.db) &amp; Crash Reproducer Hub</text>
+      </g>
+
+      <!-- Web Dashboard Monitor -->
+      <g transform="translate(18, 118)">
+        <rect width="408" height="110" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <rect width="408" height="22" rx="6" fill="#f1f5f9"/>
+        <text x="12" y="16" class="f-mono" font-size="10px" fill="#64748b">Web Dashboard [http://127.0.0.1:56741]</text>
+
+        <g transform="translate(12, 36)">
+          <text x="0" y="14" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0284c7">Corpus Size:</tspan> 45,210 unique syscall seeds</text>
+          <text x="0" y="36" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#16a34a">Kernel Coverage:</tspan> 182,400 Basic Block Edges</text>
+          <text x="0" y="58" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#dc2626">Unique Crashes:</tspan> 14 crashes triaged &amp; deduplicated</text>
+        </g>
+      </g>
+
+      <!-- Host Responsibilities -->
+      <g transform="translate(18, 238)">
+        <rect width="408" height="130" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="14" y="22" class="f-sans" font-size="11.5px" font-weight="800" fill="#0284c7">HOST ORCHESTRATION RESPONSIBILITIES:</text>
+        <text x="14" y="42" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Spawns &amp; monitors QEMU/KVM VM instances</text>
+        <text x="14" y="60" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Distributes syscall specs &amp; mutated testcases</text>
+        <text x="14" y="78" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Detects deadlocks, reboots VM &amp; dedupes crashes</text>
+        <text x="14" y="96" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Extracts minimal C reproducers (repro.c)</text>
+        <text x="14" y="118" class="f-mono" font-size="10.5px" font-weight="700" fill="#16a34a">&#10003; Automated kernel security testing pipeline</text>
+      </g>
+    </g>
+
+    <!-- Communication Conduit -->
+    <g transform="translate(445, 160)">
+      <line x1="0" y1="0" x2="35" y2="0" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arrCyan)"/>
+      <line x1="35" y1="22" x2="0" y2="22" stroke="#16a34a" stroke-width="2.5" marker-end="url(#arrGreen)"/>
+      <text x="17" y="-8" class="f-mono" font-size="9px" font-weight="700" fill="#0284c7" text-anchor="middle">RPC</text>
+      <text x="17" y="38" class="f-mono" font-size="9px" font-weight="700" fill="#16a34a" text-anchor="middle">KCOV</text>
+    </g>
+
+    <!-- RIGHT: Guest Virtual Machines -->
+    <g transform="translate(480, 0)">
+      <rect width="448" height="380" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/>
+      <rect width="448" height="28" rx="8" fill="#16a34a"/>
+      <text x="16" y="19" class="card-h" fill="#ffffff">Guest Virtual Machine (QEMU / KVM Instance)</text>
+
+      <!-- Userspace Processes -->
+      <g transform="translate(18, 42)">
+        <rect width="412" height="105" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.2"/>
+        <text x="12" y="20" class="f-mono" font-size="10.5px" font-weight="700" fill="#16a34a">VM USERSPACE PROCESSES:</text>
+
+        <!-- syz-fuzzer -->
+        <g transform="translate(12, 30)">
+          <rect width="188" height="62" rx="4" fill="#ffffff" stroke="#16a34a"/>
+          <text x="10" y="20" class="f-mono" font-size="11.5px" font-weight="800" fill="#16a34a">syz-fuzzer</text>
+          <text x="10" y="38" class="meta-txt">&#8226; Generates syscall AST</text>
+          <text x="10" y="54" class="meta-txt">&#8226; Mutation &amp; minimization</text>
+        </g>
+
+        <!-- syz-executor -->
+        <g transform="translate(210, 30)">
+          <rect width="188" height="62" rx="4" fill="#ffffff" stroke="#16a34a"/>
+          <text x="10" y="20" class="f-mono" font-size="11.5px" font-weight="800" fill="#16a34a">syz-executor (C++)</text>
+          <text x="10" y="38" class="meta-txt">&#8226; Executes raw syscalls</text>
+          <text x="10" y="54" class="meta-txt">&#8226; ioctl, bpf, net, fs</text>
+        </g>
+      </g>
+
+      <!-- Linux Kernel Ring 0 -->
+      <g transform="translate(18, 158)">
+        <rect width="412" height="210" rx="6" fill="#fff1f2" stroke="#dc2626" stroke-width="1.2"/>
+        <rect width="412" height="24" rx="6" fill="#dc2626"/>
+        <text x="12" y="17" class="f-mono" font-size="10.5px" font-weight="800" fill="#ffe4e6">LINUX KERNEL UNDER TEST (RING 0)</text>
+
+        <!-- KCOV -->
+        <g transform="translate(12, 34)">
+          <rect width="188" height="64" rx="4" fill="#ffffff" stroke="#dc2626"/>
+          <text x="10" y="20" class="f-mono" font-size="11px" font-weight="800" fill="#dc2626">KCOV (/dev/kcov)</text>
+          <text x="10" y="38" class="meta-txt">&#8226; In-kernel PC collection</text>
+          <text x="10" y="54" class="meta-txt">&#8226; Edge transition logging</text>
+        </g>
+
+        <!-- KASAN -->
+        <g transform="translate(210, 34)">
+          <rect width="188" height="64" rx="4" fill="#ffffff" stroke="#dc2626"/>
+          <text x="10" y="20" class="f-mono" font-size="11px" font-weight="800" fill="#dc2626">KASAN (Sanitizer)</text>
+          <text x="10" y="38" class="meta-txt">&#8226; Shadow memory checks</text>
+          <text x="10" y="54" class="meta-txt">&#8226; Catches kernel UAF/OOB</text>
+        </g>
+
+        <!-- Crash Alert Banner -->
+        <g transform="translate(12, 110)">
+          <rect width="386" height="36" rx="4" fill="#dc2626"/>
+          <text x="193" y="23" class="f-sans" font-size="10.5px" font-weight="800" fill="#ffffff" text-anchor="middle">KERNEL CRASH: VM Reboot &amp; C-Reproducer Generation</text>
+        </g>
+
+        <g transform="translate(12, 156)">
+          <text x="0" y="14" class="f-sans" font-size="10.5px" fill="#7f1d1d">&#8226; Syscall definitions in sys/linux/*.txt enable type-aware fuzzing</text>
+          <text x="0" y="28" class="f-sans" font-size="10.5px" fill="#7f1d1d">&#8226; syz-executor unpacks binary streams and executes syscalls in VM</text>
+          <text x="0" y="42" class="f-sans" font-size="10.5px" fill="#7f1d1d">&#8226; On panic, host captures serial console logs &amp; auto-bisects commit</text>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

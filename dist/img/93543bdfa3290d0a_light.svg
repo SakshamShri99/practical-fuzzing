@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 635" width="100%" height="100%">
+  <defs>
+    <marker id="arrPurple" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#9333ea"/>
+    </marker>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#059669"/>
+    </marker>
+    <marker id="arrRose" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#4f46e5"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .sec-hdr { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+    .card-hdr { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; }
+    .card-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11px; fill: #334155; }
+    .card-strong { font-weight: 700; fill: #0f172a; }
+    .code-txt { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px; fill: #1e293b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 11.5px; font-weight: 500; fill: #64748b; }
+  </style>
+
+  <!-- Canvas Background -->
+  <rect width="1000" height="635" fill="#f8fafc" rx="8"/>
+  <rect width="1000" height="635" fill="none" stroke="#cbd5e1" stroke-width="1" rx="8"/>
+
+  <!-- Diagram Title Header -->
+  <g transform="translate(30, 22)">
+    <text x="0" y="16" class="f-sans" font-size="18px" font-weight="800" fill="#0f172a">Linux Kernel Attack Surface: Subsystems &amp; Fuzzing Targets</text>
+    <text x="0" y="34" class="f-sans" font-size="12px" fill="#475569">Mapping Ring 3 userland entry points to Ring 0 kernel internals fuzzable via Syzkaller, Syzlang &amp; KCOV</text>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- LAYER 1: USER SPACE (RING 3)                                              -->
+  <!-- ========================================================================= -->
+  <g transform="translate(30, 64)">
+    <rect width="940" height="74" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+    
+    <!-- Header Ribbon -->
+    <rect x="0" y="0" width="940" height="25" rx="6" fill="#f1f5f9"/>
+    <line x1="0" y1="25" x2="940" y2="25" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="14" y="17" fill="#0284c7" class="sec-hdr">USER SPACE (Ring 3 Privilege) — Untrusted Userland Gateway</text>
+    <text x="926" y="17" text-anchor="end" fill="#64748b" font-size="10.5px" class="f-mono">x86_64 Userland: 0x000000000000 - 0x7fffffffffff</text>
+
+    <!-- 3 Userland Client Cards -->
+    <g transform="translate(12, 33)">
+      <!-- Client 1: Syzkaller -->
+      <g transform="translate(0, 0)">
+        <rect width="294" height="32" rx="4" fill="#f0f9ff" stroke="#0284c7" stroke-width="1"/>
+        <text x="12" y="20" class="f-sans" font-size="11.5px" font-weight="700" fill="#0284c7">Syzkaller syz-executor</text>
+        <text x="282" y="20" text-anchor="end" class="f-mono" font-size="9.5px" fill="#475569">Grammar-Guided Seeds</text>
+      </g>
+      <!-- Client 2: Local Process -->
+      <g transform="translate(310, 0)">
+        <rect width="294" height="32" rx="4" fill="#fffbeb" stroke="#d97706" stroke-width="1"/>
+        <text x="12" y="20" class="f-sans" font-size="11.5px" font-weight="700" fill="#d97706">Unprivileged User Process</text>
+        <text x="282" y="20" text-anchor="end" class="f-mono" font-size="9.5px" fill="#475569">LPE Exploit Vector</text>
+      </g>
+      <!-- Client 3: Container -->
+      <g transform="translate(620, 0)">
+        <rect width="294" height="32" rx="4" fill="#faf5ff" stroke="#9333ea" stroke-width="1"/>
+        <text x="12" y="20" class="f-sans" font-size="11.5px" font-weight="700" fill="#7e22ce">Container / Sandboxed Tenant</text>
+        <text x="282" y="20" text-anchor="end" class="f-mono" font-size="9.5px" fill="#475569">Rootless Isolation Break</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- TRANSITION: SYSTEM CALL DISPATCH BOUNDARY                                  -->
+  <!-- ========================================================================= -->
+  <g transform="translate(30, 146)">
+    <!-- Boundary Box -->
+    <rect width="940" height="46" rx="6" fill="#eef2ff" stroke="#6366f1" stroke-width="1.2"/>
+    <text x="470" y="19" text-anchor="middle" class="f-sans" font-size="12px" font-weight="800" fill="#3730a3" letter-spacing="0.04em">SYSTEM CALL INTERFACE (450+ Syscalls • sys_call_table[NR])</text>
+    <text x="470" y="34" text-anchor="middle" class="f-mono" font-size="10px" fill="#4f46e5">Entry: syscall / sysenter → entry_64.S → do_syscall_64() → copies pointers, buffers &amp; flags</text>
+    
+    <!-- Left, Middle, Right Flow Indicators -->
+    <path d="M 159 -7 L 159 0" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrCyan)"/>
+    <path d="M 470 -7 L 470 0" stroke="#d97706" stroke-width="1.5" marker-end="url(#arrAmber)"/>
+    <path d="M 781 -7 L 781 0" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arrPurple)"/>
+
+    <path d="M 159 46 L 159 56" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrIndigo)"/>
+    <path d="M 470 46 L 470 56" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrIndigo)"/>
+    <path d="M 781 46 L 781 56" stroke="#4f46e5" stroke-width="1.5" marker-end="url(#arrIndigo)"/>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- LAYER 2: LINUX KERNEL (RING 0)                                            -->
+  <!-- ========================================================================= -->
+  <g transform="translate(30, 202)">
+    <rect width="940" height="394" rx="6" fill="#ffffff" stroke="#e11d48" stroke-width="1.2"/>
+    
+    <!-- Header Ribbon -->
+    <rect x="0" y="0" width="940" height="26" rx="6" fill="#ffe4e6"/>
+    <line x1="0" y1="26" x2="940" y2="26" stroke="#fecdd3" stroke-width="1"/>
+    <text x="14" y="18" fill="#be123c" class="sec-hdr">LINUX KERNEL CORE (Ring 0 Privileged Monolithic Space) — Target Attack Surfaces</text>
+    <text x="926" y="18" text-anchor="end" fill="#e11d48" font-size="10.5px" class="f-mono">0xffff800000000000 - 0xffffffffffffffff</text>
+
+    <!-- ==================== ROW 1 CARDS ==================== -->
+    <g transform="translate(14, 36)">
+      <!-- CARD 1: Drivers & ioctl() -->
+      <g transform="translate(0, 0)">
+        <rect width="292" height="162" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1"/>
+        <rect width="292" height="24" rx="5" fill="#fef3c7"/>
+        <text x="10" y="16" class="card-hdr" fill="#b45309">1. Device Drivers &amp; ioctl() Multiplexer</text>
+        
+        <text x="10" y="44" class="card-txt"><tspan class="card-strong">Nodes:</tspan> /dev/* (DRM/GPU, ALSA, USB, KVM)</text>
+        <text x="10" y="61" class="card-txt"><tspan class="card-strong">Entry:</tspan> ioctl(fd, cmd, arg) switch dispatch</text>
+        <text x="10" y="78" class="card-txt"><tspan class="card-strong">Danger:</tspan> Private per-driver command handlers</text>
+        <text x="10" y="95" class="card-txt"><tspan class="card-strong">Flaws:</tspan> copy_from_user(), races, missing lock</text>
+        
+        <!-- Code snippet box -->
+        <g transform="translate(8, 110)">
+          <rect width="276" height="42" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="8" y="17" class="code-txt" fill="#b45309">// Driver command dispatch</text>
+          <text x="8" y="31" class="code-txt">ioctl(fd, DRM_IOCTL_MODE_ADDFB, &amp;fb);</text>
+        </g>
+      </g>
+
+      <!-- CARD 2: Network Subsystem -->
+      <g transform="translate(309, 0)">
+        <rect width="292" height="162" rx="5" fill="#f0f9ff" stroke="#0284c7" stroke-width="1"/>
+        <rect width="292" height="24" rx="5" fill="#e0f2fe"/>
+        <text x="10" y="16" class="card-hdr" fill="#0369a1">2. Network Protocol Stacks (L2 - L7)</text>
+        
+        <text x="10" y="44" class="card-txt"><tspan class="card-strong">Protocols:</tspan> IPv4/v6, TCP, UDP, ICMP, RAW</text>
+        <text x="10" y="61" class="card-txt"><tspan class="card-strong">Domains:</tspan> AF_PACKET, AF_CAN, AF_BLUETOOTH</text>
+        <text x="10" y="78" class="card-txt"><tspan class="card-strong">Netlink Bus:</tspan> AF_NETLINK (Netfilter/Routing)</text>
+        <text x="10" y="95" class="card-txt"><tspan class="card-strong">Flaws:</tspan> Socket teardown UAF, setsockopt() bugs</text>
+        
+        <!-- Code snippet box -->
+        <g transform="translate(8, 110)">
+          <rect width="276" height="42" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="8" y="17" class="code-txt" fill="#0369a1">// High-bandwidth kernel-userland bus</text>
+          <text x="8" y="31" class="code-txt">socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);</text>
+        </g>
+      </g>
+
+      <!-- CARD 3: eBPF Subsystem -->
+      <g transform="translate(618, 0)">
+        <rect width="292" height="162" rx="5" fill="#faf5ff" stroke="#9333ea" stroke-width="1"/>
+        <rect width="292" height="24" rx="5" fill="#f3e8ff"/>
+        <text x="10" y="16" class="card-hdr" fill="#7e22ce">3. eBPF Subsystem &amp; JIT Engine</text>
+        
+        <text x="10" y="44" class="card-txt"><tspan class="card-strong">Interface:</tspan> bpf(cmd, &amp;attr, sizeof(attr))</text>
+        <text x="10" y="61" class="card-txt"><tspan class="card-strong">Verifier:</tspan> Static analysis bounds tracker</text>
+        <text x="10" y="78" class="card-txt"><tspan class="card-strong">Compiler:</tspan> In-kernel JIT to native x86 machine code</text>
+        <text x="10" y="95" class="card-txt"><tspan class="card-strong">Flaws:</tspan> Type-confusion, register truncation → R/W</text>
+        
+        <!-- Code snippet box -->
+        <g transform="translate(8, 110)">
+          <rect width="276" height="42" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="8" y="17" class="code-txt" fill="#7e22ce">// Load and run untrusted bytecode</text>
+          <text x="8" y="31" class="code-txt">bpf(BPF_PROG_LOAD, &amp;attr, sizeof(attr));</text>
+        </g>
+      </g>
+    </g>
+
+    <!-- ==================== ROW 2 CARDS ==================== -->
+    <g transform="translate(14, 212)">
+      <!-- CARD 4: VFS & Storage -->
+      <g transform="translate(0, 0)">
+        <rect width="292" height="168" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1"/>
+        <rect width="292" height="24" rx="5" fill="#d1fae5"/>
+        <text x="10" y="16" class="card-hdr" fill="#047857">4. VFS &amp; Filesystem Image Parsers</text>
+        
+        <text x="10" y="44" class="card-txt"><tspan class="card-strong">Filesystems:</tspan> Ext4, XFS, Btrfs, F2FS, VFAT</text>
+        <text x="10" y="61" class="card-txt"><tspan class="card-strong">Pseudo-FS:</tspan> /proc, /sys (sysfs), debugfs, cgroups</text>
+        <text x="10" y="78" class="card-txt"><tspan class="card-strong">Fuzz Target:</tspan> Malformed disk / USB images</text>
+        <text x="10" y="95" class="card-txt"><tspan class="card-strong">Flaws:</tspan> Inode/superblock corruption, directory OOB</text>
+        
+        <!-- Code snippet box -->
+        <g transform="translate(8, 112)">
+          <rect width="276" height="44" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="8" y="18" class="code-txt" fill="#047857">// Mount crafted corrupted raw disk</text>
+          <text x="8" y="32" class="code-txt">mount("/dev/loop0", "/mnt", "ext4", 0, 0);</text>
+        </g>
+      </g>
+
+      <!-- CARD 5: Memory Management -->
+      <g transform="translate(309, 0)">
+        <rect width="292" height="168" rx="5" fill="#fdf2f8" stroke="#db2777" stroke-width="1"/>
+        <rect width="292" height="24" rx="5" fill="#fce7f3"/>
+        <text x="10" y="16" class="card-hdr" fill="#be185d">5. Memory Management &amp; SLUB</text>
+        
+        <text x="10" y="44" class="card-txt"><tspan class="card-strong">Virtual Memory:</tspan> mmap(), mprotect(), brk(), madvise()</text>
+        <text x="10" y="61" class="card-txt"><tspan class="card-strong">Heap Allocator:</tspan> SLUB caches (kmalloc-32..4096)</text>
+        <text x="10" y="78" class="card-txt"><tspan class="card-strong">IPC:</tspan> Futex, shmat(), semop(), msgget()</text>
+        <text x="10" y="95" class="card-txt"><tspan class="card-strong">Flaws:</tspan> Page table bugs, SLUB UAF, heap spraying</text>
+        
+        <!-- Code snippet box -->
+        <g transform="translate(8, 112)">
+          <rect width="276" height="44" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="8" y="18" class="code-txt" fill="#be185d">// Map shared kernel/userland pages</text>
+          <text x="8" y="32" class="code-txt">mmap(NULL, 4096, PROT_READ|PROT_WRITE, ...);</text>
+        </g>
+      </g>
+
+      <!-- CARD 6: Bug Oracles & Sanitizers -->
+      <g transform="translate(618, 0)">
+        <rect width="292" height="168" rx="5" fill="#ecfeff" stroke="#0891b2" stroke-width="1"/>
+        <rect width="292" height="24" rx="5" fill="#cffafe"/>
+        <text x="10" y="16" class="card-hdr" fill="#0e7490">6. Kernel Bug Oracles &amp; Instrumentation</text>
+        
+        <text x="10" y="44" class="card-txt"><tspan class="card-strong">KCOV:</tspan> __sanitizer_cov_trace_pc() ring buffer</text>
+        <text x="10" y="61" class="card-txt"><tspan class="card-strong">KASAN:</tspan> 1:8 shadow memory at 0xffffed0000000000</text>
+        <text x="10" y="78" class="card-txt"><tspan class="card-strong">Debug Oracles:</tspan> KMEMLEAK, Lockdep, UBSAN</text>
+        <text x="10" y="95" class="card-txt"><tspan class="card-strong">Syzlang:</tspan> Declarative typed syscall specifications</text>
+        
+        <!-- Code snippet box -->
+        <g transform="translate(8, 112)">
+          <rect width="276" height="44" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="8" y="18" class="code-txt" fill="#0e7490">// Kernel instrumentation flags</text>
+          <text x="8" y="32" class="code-txt">CONFIG_KASAN=y | CONFIG_KCOV=y</text>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- FOOTER & ATTRIBUTION                                                      -->
+  <!-- ========================================================================= -->
+  <g transform="translate(30, 616)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop (c0c0n 2026 Edition) • Linux Kernel Attack Surface</text>
+    <text x="940" y="0" text-anchor="end" class="cpr-txt">Hardik Shah (hardik05@gmail.com)</text>
+  </g>
+</svg>

@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .t-body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 14px; fill: #334155; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 24)">
+    <text x="0" y="20" class="t-title">Use-After-Free (UAF): Dangling Pointer &amp; Heap Reallocation</text>
+    <text x="0" y="40" class="t-sub">Reusing memory after deallocation allows attacker-controlled data to masquerade as trusted object vtables</text>
+  </g>
+
+  <g transform="translate(36, 80)">
+    <!-- 4-STEP LIFECYCLE CARDS -->
+    <g transform="translate(0, 0)">
+      <!-- STEP 1: ALLOCATION -->
+      <g transform="translate(0, 0)">
+        <rect width="215" height="255" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+        <rect width="215" height="26" rx="8" fill="#0284c7"/>
+        <text x="107" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">1. INITIAL ALLOC</text>
+
+        <g transform="translate(14, 38)">
+          <rect width="187" height="42" rx="4" fill="#f1f5f9" stroke="#0284c7"/>
+          <text x="93" y="18" class="f-mono" font-size="11px" font-weight="700" fill="#0284c7" text-anchor="middle">User *u = malloc(32);</text>
+          <text x="93" y="34" class="f-mono" font-size="10px" fill="#64748b" text-anchor="middle">u points to 0x603000</text>
+        </g>
+        <g transform="translate(14, 88)">
+          <rect width="187" height="95" rx="6" fill="#e0f2fe" stroke="#0284c7"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="700" fill="#0284c7">Heap Chunk (0x603000):</text>
+          <text x="12" y="44" class="f-mono" font-size="10.5px" fill="#334155">vtable: <tspan font-weight="700" fill="#0284c7">0x401200</tspan></text>
+          <text x="12" y="64" class="f-mono" font-size="10.5px" fill="#334155">name: "Alice"</text>
+          <text x="12" y="84" class="f-mono" font-size="10.5px" fill="#64748b">role: USER (0x0)</text>
+        </g>
+        <text x="107" y="206" class="f-sans" font-size="11px" font-weight="700" fill="#16a34a" text-anchor="middle">Valid Object</text>
+        <text x="107" y="224" class="meta-txt" text-anchor="middle">Active in Heap Memory</text>
+      </g>
+
+      <path d="M 215 125 L 235 125" stroke="#0284c7" stroke-width="2" marker-end="url(#arrCyan)"/>
+
+      <!-- STEP 2: FREE WITHOUT NULL -->
+      <g transform="translate(235, 0)">
+        <rect width="220" height="255" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+        <rect width="220" height="26" rx="8" fill="#d97706"/>
+        <text x="110" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">2. FREE (DANGLING)</text>
+
+        <g transform="translate(14, 38)">
+          <rect width="192" height="42" rx="4" fill="#f1f5f9" stroke="#d97706"/>
+          <text x="96" y="18" class="f-mono" font-size="11px" font-weight="700" fill="#d97706" text-anchor="middle">free(u); // BUG!</text>
+          <text x="96" y="34" class="f-mono" font-size="10px" fill="#dc2626" text-anchor="middle">u is NOT set to NULL!</text>
+        </g>
+        <g transform="translate(14, 88)">
+          <rect width="192" height="95" rx="6" fill="#fef3c7" stroke="#d97706"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="700" fill="#d97706">Freed Chunk (0x603000):</text>
+          <text x="12" y="44" class="f-mono" font-size="10.5px" fill="#64748b">In glibc tcache bin</text>
+          <text x="12" y="64" class="f-mono" font-size="10.5px" fill="#64748b">fd: points to next free</text>
+          <text x="12" y="84" class="f-mono" font-size="10.5px" font-weight="700" fill="#dc2626">u still holds 0x603000!</text>
+        </g>
+        <text x="110" y="206" class="f-sans" font-size="11px" font-weight="800" fill="#d97706" text-anchor="middle">DANGLING POINTER</text>
+        <text x="110" y="224" class="meta-txt" text-anchor="middle">Reference remains alive</text>
+      </g>
+
+      <path d="M 455 125 L 475 125" stroke="#d97706" stroke-width="2" marker-end="url(#arrAmber)"/>
+
+      <!-- STEP 3: REALLOCATION -->
+      <g transform="translate(475, 0)">
+        <rect width="220" height="255" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+        <rect width="220" height="26" rx="8" fill="#7c3aed"/>
+        <text x="110" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">3. REALLOCATION</text>
+
+        <g transform="translate(14, 38)">
+          <rect width="192" height="42" rx="4" fill="#f1f5f9" stroke="#7c3aed"/>
+          <text x="96" y="18" class="f-mono" font-size="11px" font-weight="700" fill="#7c3aed" text-anchor="middle">p = malloc(32);</text>
+          <text x="96" y="34" class="f-mono" font-size="10px" fill="#64748b" text-anchor="middle">Recycles Chunk 0x603000</text>
+        </g>
+        <g transform="translate(14, 88)">
+          <rect width="192" height="95" rx="6" fill="#ede9fe" stroke="#7c3aed"/>
+          <text x="12" y="22" class="f-mono" font-size="11px" font-weight="700" fill="#7c3aed">Attacker Payload (0x603000):</text>
+          <text x="12" y="44" class="f-mono" font-size="10.5px" font-weight="800" fill="#dc2626">fake_vtable: 0xDEADBEEF</text>
+          <text x="12" y="64" class="f-mono" font-size="10.5px" fill="#334155">data: "Hacked Payload"</text>
+          <text x="12" y="84" class="f-mono" font-size="10.5px" fill="#7c3aed">Target object overlapped!</text>
+        </g>
+        <text x="110" y="206" class="f-sans" font-size="11px" font-weight="800" fill="#7c3aed" text-anchor="middle">TYPE CONFUSION</text>
+        <text x="110" y="224" class="meta-txt" text-anchor="middle">Memory claimed by attacker</text>
+      </g>
+
+      <path d="M 695 125 L 715 125" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+
+      <!-- STEP 4: DANGLING DEREFERENCE -->
+      <g transform="translate(715, 0)">
+        <rect width="213" height="255" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.8"/>
+        <rect width="213" height="26" rx="8" fill="#dc2626"/>
+        <text x="106" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#ffffff" text-anchor="middle">4. HIJACKED USE</text>
+
+        <g transform="translate(12, 38)">
+          <rect width="189" height="42" rx="4" fill="#f1f5f9" stroke="#dc2626"/>
+          <text x="94" y="18" class="f-mono" font-size="10.5px" font-weight="700" fill="#dc2626" text-anchor="middle">u->vtable->login();</text>
+          <text x="94" y="34" class="f-mono" font-size="10px" fill="#dc2626" text-anchor="middle">Executes via dangling u</text>
+        </g>
+        <g transform="translate(12, 88)">
+          <rect width="189" height="95" rx="6" fill="#fee2e2" stroke="#dc2626"/>
+          <text x="10" y="22" class="f-mono" font-size="11px" font-weight="800" fill="#dc2626">CPU Execution State:</text>
+          <text x="10" y="44" class="f-mono" font-size="10.5px" fill="#334155">Reads vtable from chunk</text>
+          <text x="10" y="64" class="f-mono" font-size="10.5px" font-weight="800" fill="#dc2626">Jumps to: 0xDEADBEEF!</text>
+          <text x="10" y="84" class="f-sans" font-size="10px" font-weight="700" fill="#dc2626">RCE / Shellcode exec</text>
+        </g>
+        <text x="106" y="206" class="f-sans" font-size="11px" font-weight="900" fill="#dc2626" text-anchor="middle">CONTROL HIJACK</text>
+        <text x="106" y="224" class="meta-txt" text-anchor="middle">Remote Code Execution</text>
+      </g>
+    </g>
+
+    <!-- TECHNICAL CALLOUTS -->
+    <g transform="translate(0, 268)">
+      <g transform="translate(0, 0)">
+        <rect width="455" height="128" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#dc2626">ROOT CAUSE &amp; EXPLOIT MECHANICS:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">1. Chunk is freed via <tspan font-family="monospace" font-weight="700">free(u)</tspan>, but pointer <tspan font-family="monospace">u</tspan> is not set to NULL.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">2. Attacker allocates same size chunk to reclaim address 0x603000.</text>
+        <text x="16" y="84" class="f-sans" font-size="11.5px" fill="#334155">3. Calling <tspan font-family="monospace">u->vtable->login()</tspan> jumps directly to attacker payload.</text>
+        <text x="16" y="106" class="f-sans" font-size="11px" fill="#64748b">&#8226; Fix: Zero pointers immediately: <tspan font-family="monospace">free(u); u = NULL;</tspan></text>
+      </g>
+
+      <g transform="translate(473, 0)">
+        <rect width="455" height="128" rx="6" fill="#f0fdf4" stroke="#059669"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#059669">HOW ASAN CATCHES USE-AFTER-FREE:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Allocator quarantine delays chunk reuse, keeping memory poisoned.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Shadow memory tags freed chunks with <tspan font-family="monospace" font-weight="700" fill="#d97706">0xFD</tspan> (freed heap byte).</text>
+        <text x="16" y="86" class="f-sans" font-size="11.5px" font-weight="800" fill="#059669">&#8226; ASan Report: heap-use-after-free on 0x603000</text>
+        <text x="16" y="106" class="f-sans" font-size="11px" fill="#64748b">&#8226; Backtraces: Allocation, Free, and Invalid Dereference sites.</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 485)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">AFL++ Execution Modes: Fork Server vs. Persistent Mode</text>
+    <text x="0" y="40" class="t-sub">Comparing process cloning overhead against high-throughput in-memory persistent fuzzing</text>
+  </g>
+
+  <!-- DUAL COLUMN COMPARISON -->
+  <g transform="translate(36, 88)">
+    <!-- LEFT: FORK SERVER MODE -->
+    <g transform="translate(0, 0)">
+      <rect width="450" height="375" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+      <rect width="450" height="30" rx="8" fill="#0284c7"/>
+      <text x="16" y="21" class="card-h" fill="#ffffff">1. Fork Server Mode (Default AFL++)</text>
+
+      <g transform="translate(20, 44)">
+        <!-- Process Flow Diagram -->
+        <g transform="translate(0, 0)">
+          <rect width="410" height="155" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+          
+          <!-- AFL Parent -->
+          <g transform="translate(14, 14)">
+            <rect width="100" height="42" rx="4" fill="#e0f2fe" stroke="#0284c7"/>
+            <text x="50" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#0284c7" text-anchor="middle">afl-fuzz</text>
+            <text x="50" y="32" class="f-mono" font-size="9.5px" fill="#64748b" text-anchor="middle">Fuzzer Core</text>
+          </g>
+
+          <path d="M 114 35 L 148 35" stroke="#0284c7" stroke-width="2" marker-end="url(#arrCyan)"/>
+          <text x="131" y="26" class="f-mono" font-size="8.5px" fill="#0284c7" text-anchor="middle">Pipe</text>
+
+          <!-- Fork Server Parent -->
+          <g transform="translate(154, 14)">
+            <rect width="115" height="42" rx="4" fill="#fef3c7" stroke="#d97706"/>
+            <text x="57" y="18" class="f-sans" font-size="11px" font-weight="700" fill="#d97706" text-anchor="middle">Fork Server</text>
+            <text x="57" y="32" class="f-mono" font-size="9.5px" fill="#64748b" text-anchor="middle">Paused at main()</text>
+          </g>
+
+          <path d="M 269 35 L 305 35" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+          <text x="287" y="26" class="f-mono" font-size="8.5px" fill="#16a34a" text-anchor="middle">fork()</text>
+
+          <!-- Cloned Child -->
+          <g transform="translate(310, 14)">
+            <rect width="86" height="42" rx="4" fill="#dcfce7" stroke="#16a34a"/>
+            <text x="43" y="18" class="f-sans" font-size="10.5px" font-weight="700" fill="#16a34a" text-anchor="middle">Child 1</text>
+            <text x="43" y="32" class="f-mono" font-size="9.5px" fill="#64748b" text-anchor="middle">Runs 1 test</text>
+          </g>
+
+          <!-- Second iteration arrow downwards -->
+          <path d="M 211 56 L 211 88 L 305 88" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+          <text x="250" y="80" class="f-mono" font-size="8.5px" fill="#16a34a" text-anchor="middle">fork() child 2</text>
+
+          <g transform="translate(310, 68)">
+            <rect width="86" height="40" rx="4" fill="#dcfce7" stroke="#16a34a"/>
+            <text x="43" y="17" class="f-sans" font-size="10.5px" font-weight="700" fill="#16a34a" text-anchor="middle">Child 2</text>
+            <text x="43" y="31" class="f-mono" font-size="9.5px" fill="#64748b" text-anchor="middle">Runs 1 test</text>
+          </g>
+
+          <g transform="translate(14, 118)">
+            <text x="0" y="14" class="f-sans" font-size="11.5px" font-weight="700" fill="#d97706">Control Pipe Handshake:</text>
+            <text x="0" y="28" class="meta-txt">&#8226; Avoids execve() &amp; dynamic link (ld.so) cost per run</text>
+          </g>
+        </g>
+
+        <!-- Stats & Callout -->
+        <g transform="translate(0, 170)">
+          <rect width="410" height="145" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+          <text x="14" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#0284c7">MECHANICS &amp; PERFORMANCE:</text>
+          <text x="14" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0f172a">Speed:</tspan> ~500 to 1,500 executions/second.</text>
+          <text x="14" y="66" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0f172a">Isolation:</tspan> Full memory isolation (child dies after test).</text>
+          <text x="14" y="88" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0f172a">Safety:</tspan> Immune to memory leaks and dirty state.</text>
+          <text x="14" y="110" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#d97706">Bottleneck:</tspan> fork() copy-on-write page table overhead.</text>
+        </g>
+      </g>
+    </g>
+
+    <!-- RIGHT: PERSISTENT MODE -->
+    <g transform="translate(478, 0)">
+      <rect width="450" height="375" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/>
+      <rect width="450" height="30" rx="8" fill="#16a34a"/>
+      <text x="16" y="21" class="card-h" fill="#ffffff">2. Persistent Mode (__AFL_LOOP: 10x-20x Speed)</text>
+
+      <g transform="translate(20, 44)">
+        <!-- Process Flow Diagram -->
+        <g transform="translate(0, 0)">
+          <rect width="410" height="155" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+          
+          <!-- C Code snippet box -->
+          <g transform="translate(14, 12)">
+            <rect width="382" height="84" rx="4" fill="#f0fdf4" stroke="#16a34a"/>
+            <text x="12" y="20" class="f-mono" font-size="11.5px" font-weight="700" fill="#16a34a">while (__AFL_LOOP(10000)) {</text>
+            <text x="28" y="38" class="f-mono" font-size="11px" fill="#334155">read_input_from_fuzzer(buf, len);</text>
+            <text x="28" y="56" class="f-mono" font-size="11px" fill="#0284c7">TargetFunction(buf, len); // IN-PROCESS!</text>
+            <text x="12" y="74" class="f-mono" font-size="11.5px" font-weight="700" fill="#16a34a">}</text>
+          </g>
+
+          <g transform="translate(14, 104)">
+            <rect width="382" height="38" rx="4" fill="#dcfce7"/>
+            <text x="191" y="16" class="f-sans" font-size="11px" font-weight="800" fill="#16a34a" text-anchor="middle">ZERO FORK() OVERHEAD PER TESTCASE</text>
+            <text x="191" y="30" class="f-mono" font-size="9.5px" fill="#0f172a" text-anchor="middle">Single process executes 10,000 runs in RAM</text>
+          </g>
+        </g>
+
+        <!-- Stats & Callout -->
+        <g transform="translate(0, 170)">
+          <rect width="410" height="145" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+          <text x="14" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#16a34a">MECHANICS &amp; PERFORMANCE:</text>
+          <text x="14" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#16a34a">Speed:</tspan> 10,000 to 30,000+ executions/second!</text>
+          <text x="14" y="66" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0f172a">In-Memory:</tspan> Inputs loaded directly from RAM buffer.</text>
+          <text x="14" y="88" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#0f172a">Self-Healing:</tspan> Process recycles cleanly every 10k loops.</text>
+          <text x="14" y="110" class="f-sans" font-size="11.5px" fill="#334155">&#8226; <tspan font-weight="700" fill="#d97706">Requirement:</tspan> Reset global state between iterations.</text>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 450" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13px; fill: #64748b; }
+  </style>
+
+  <rect width="1000" height="450" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="450" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">The Fundamental Principle of Automated Fuzzing</text>
+    <text x="0" y="40" class="t-sub">Supplying unexpected, malformed, or boundary inputs across untrusted entry points to trigger software faults</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <!-- PATH 1: LEGITIMATE -->
+    <g transform="translate(0, 0)">
+      <rect width="928" height="145" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/>
+      
+      <g transform="translate(24, 28)">
+        <path d="M 0 0 L 36 0 L 48 12 L 48 58 L 0 58 Z" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+        <path d="M 36 0 L 36 12 L 48 12 Z" fill="#16a34a"/>
+        <line x1="10" y1="22" x2="32" y2="22" stroke="#16a34a" stroke-width="2"/>
+        <line x1="10" y1="32" x2="38" y2="32" stroke="#16a34a" stroke-width="2"/>
+        <line x1="10" y1="42" x2="26" y2="42" stroke="#16a34a" stroke-width="2"/>
+        <text x="64" y="24" class="card-h" fill="#16a34a">Legitimate Input</text>
+        <text x="64" y="44" class="meta-txt">&#8226; RFC-compliant syntax</text>
+        <text x="64" y="62" class="meta-txt">&#8226; Expected length &amp; headers</text>
+      </g>
+
+      <path d="M 255 58 L 330 58" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+      <g transform="translate(340, 24)">
+        <rect width="275" height="96" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+        <rect width="275" height="24" rx="6" fill="#e2e8f0"/>
+        <text x="137" y="16" class="f-sans" font-size="11.5px" font-weight="700" fill="#0f172a" text-anchor="middle">Target Program / Parser</text>
+        <text x="137" y="52" class="f-mono" font-size="13px" fill="#0284c7" text-anchor="middle">parse_document(input_data)</text>
+        <text x="137" y="76" class="f-sans" font-size="11.5px" fill="#64748b" text-anchor="middle">Valid input traverses standard code paths</text>
+      </g>
+
+      <path d="M 625 58 L 695 58" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+      <g transform="translate(705, 24)">
+        <rect width="200" height="96" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+        <circle cx="34" cy="48" r="18" fill="#dcfce7"/>
+        <text x="34" y="55" class="f-sans" font-size="18px" fill="#16a34a" text-anchor="middle">&#10003;</text>
+        <text x="64" y="38" class="card-h" fill="#16a34a">Clean Exit</text>
+        <text x="64" y="58" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Exit status: 0</text>
+        <text x="64" y="76" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Zero memory leaks</text>
+      </g>
+    </g>
+
+    <!-- PATH 2: FUZZING MUTATED -->
+    <g transform="translate(0, 160)">
+      <rect width="928" height="145" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.4"/>
+
+      <g transform="translate(24, 28)">
+        <path d="M 0 0 L 36 0 L 48 12 L 48 58 L 0 58 Z" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+        <path d="M 36 0 L 36 12 L 48 12 Z" fill="#dc2626"/>
+        <path d="M 10 18 L 26 18 L 18 36 L 38 36" fill="none" stroke="#dc2626" stroke-width="2.5"/>
+        <text x="64" y="24" class="card-h" fill="#dc2626">Mutated Fuzz Input</text>
+        <text x="64" y="44" class="meta-txt">&#8226; Boundary integers</text>
+        <text x="64" y="62" class="meta-txt">&#8226; Corrupted size headers / %n</text>
+      </g>
+
+      <path d="M 255 58 L 330 58" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+
+      <g transform="translate(340, 24)">
+        <rect width="275" height="96" rx="6" fill="#fff1f2" stroke="#dc2626" stroke-width="1.5"/>
+        <rect width="275" height="24" rx="6" fill="#fee2e2"/>
+        <text x="137" y="16" class="f-sans" font-size="11.5px" font-weight="700" fill="#dc2626" text-anchor="middle">Target Program / Parser</text>
+        <text x="137" y="52" class="f-mono" font-size="13px" fill="#dc2626" text-anchor="middle">parse_document(fuzzed_data)</text>
+        <text x="137" y="76" class="f-sans" font-size="11.5px" font-weight="700" fill="#dc2626" text-anchor="middle">Unhandled corner case triggered</text>
+      </g>
+
+      <path d="M 625 58 L 695 58" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+
+      <g transform="translate(705, 24)">
+        <rect width="200" height="96" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.8"/>
+        <circle cx="34" cy="48" r="18" fill="#dc2626"/>
+        <text x="34" y="53" class="f-mono" font-size="11px" font-weight="900" fill="#fff" text-anchor="middle">FAULT</text>
+        <text x="64" y="38" class="card-h" fill="#dc2626">CRASH / BUG</text>
+        <text x="64" y="58" class="f-sans" font-size="11.5px" fill="#7f1d1d">&#8226; SIGSEGV (Signal 11)</text>
+        <text x="64" y="76" class="f-sans" font-size="11.5px" fill="#7f1d1d">&#8226; ASan report in crashes/</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 425)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

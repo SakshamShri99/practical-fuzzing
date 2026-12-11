@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .t-body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 14px; fill: #334155; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">x86_64 Stack Frame Memory Layout &amp; RIP Control Flow Hijack</text>
+    <text x="0" y="40" class="t-sub">Stack grows downward (High &#8594; Low Address), but buffer writes grow upward towards Saved RBP and Saved RIP</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <rect width="928" height="375" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect width="928" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="16" y="21" class="card-h" fill="#0284c7">x86_64 Function Activation Record [Stack Direction: Low Addresses (RSP) &#8594; High Addresses (RBP)]</text>
+
+    <!-- HORIZONTAL STACK CELLS -->
+    <g transform="translate(24, 52)">
+      <!-- 1. Local Buffer (64 Bytes) -->
+      <g transform="translate(0, 0)">
+        <rect width="270" height="115" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+        <rect width="270" height="26" rx="6" fill="#0284c7"/>
+        <text x="135" y="18" class="f-mono" font-size="12px" font-weight="700" fill="#ffffff" text-anchor="middle">char buffer[64] (Local Buffer)</text>
+        <text x="135" y="58" class="f-mono" font-size="13px" fill="#0f172a" text-anchor="middle">"AAAA AAAA AAAA AAAA"</text>
+        <text x="135" y="80" class="f-mono" font-size="12px" fill="#0284c7" text-anchor="middle">Allocated Space: 64 Bytes</text>
+        <text x="135" y="102" class="meta-txt" text-anchor="middle">[RSP: Low Memory Address]</text>
+      </g>
+
+      <!-- 2. Compiler Stack Canary (8 Bytes) -->
+      <g transform="translate(285, 0)">
+        <rect width="185" height="115" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+        <rect width="185" height="26" rx="6" fill="#6d28d9"/>
+        <text x="92" y="18" class="f-mono" font-size="12px" font-weight="700" fill="#ffffff" text-anchor="middle">Stack Canary (8B)</text>
+        <text x="92" y="58" class="f-mono" font-size="13px" font-weight="800" fill="#dc2626" text-anchor="middle">CLOBBERED!</text>
+        <text x="92" y="80" class="f-mono" font-size="12px" fill="#0f172a" text-anchor="middle">0x4141414141414141</text>
+        <text x="92" y="102" class="meta-txt" text-anchor="middle">Triggers __stack_chk_fail</text>
+      </g>
+
+      <!-- 3. Saved RBP (8 Bytes) -->
+      <g transform="translate(485, 0)">
+        <rect width="185" height="115" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+        <rect width="185" height="26" rx="6" fill="#b91c1c"/>
+        <text x="92" y="18" class="f-mono" font-size="12px" font-weight="700" fill="#ffffff" text-anchor="middle">Saved RBP (8B)</text>
+        <text x="92" y="58" class="f-mono" font-size="13px" font-weight="800" fill="#dc2626" text-anchor="middle">CLOBBERED!</text>
+        <text x="92" y="80" class="f-mono" font-size="11.5px" fill="#0f172a" text-anchor="middle">Frame Ptr Overwritten</text>
+        <text x="92" y="102" class="meta-txt" text-anchor="middle">Caller base pointer lost</text>
+      </g>
+
+      <!-- 4. Saved RIP / Return Address (8 Bytes) -->
+      <g transform="translate(685, 0)">
+        <rect width="215" height="115" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.8"/>
+        <rect width="215" height="26" rx="6" fill="#dc2626"/>
+        <text x="107" y="18" class="f-mono" font-size="12px" font-weight="800" fill="#ffffff" text-anchor="middle">Saved RIP (8 Bytes)</text>
+        <text x="107" y="58" class="f-mono" font-size="13.5px" font-weight="900" fill="#dc2626" text-anchor="middle">0xDEADBEEFCAFE</text>
+        <text x="107" y="80" class="f-sans" font-size="11.5px" font-weight="800" fill="#dc2626" text-anchor="middle">ATTACKER CONTROLLED</text>
+        <text x="107" y="102" class="meta-txt" text-anchor="middle">[High Address: Target of RET]</text>
+      </g>
+    </g>
+
+    <!-- BUFFER OVERWRITE VECTOR ARROW -->
+    <g transform="translate(24, 185)">
+      <rect width="880" height="38" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+      <text x="440" y="15" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">UNCHECKED BUFFER WRITE (STRCPY/READ) OVERFLOWS TOWARDS HIGH MEMORY ADDRESSES</text>
+      <path d="M 20 27 L 855 27" stroke="#dc2626" stroke-width="2.5" marker-end="url(#arrRed)"/>
+    </g>
+
+    <!-- TECHNICAL CALLOUTS -->
+    <g transform="translate(24, 238)">
+      <g transform="translate(0, 0)">
+        <rect width="430" height="115" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#0284c7">x86_64 CPU EXECUTION MECHANICS:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">1. On function exit, CPU executes <tspan font-family="monospace" font-weight="700" fill="#0f172a">leave; ret</tspan>.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">2. <tspan font-family="monospace" font-weight="700" fill="#0f172a">ret</tspan> pops corrupted address into Instruction Pointer (RIP).</text>
+        <text x="16" y="86" class="f-sans" font-size="11.5px" font-weight="700" fill="#dc2626">3. CPU jumps to 0xDEADBEEFCAFE &#8594; RCE / ROP chain executes.</text>
+      </g>
+
+      <g transform="translate(450, 0)">
+        <rect width="430" height="115" rx="6" fill="#f0fdf4" stroke="#059669"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#059669">HOW FUZZING + ASAN CATCHES STACK OVERFLOW:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Compiler places poisoned redzones around stack frames.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Shadow check trips instantly on redzone hit (<tspan font-family="monospace">0xF1/0xF3</tspan>).</text>
+        <text x="16" y="86" class="f-sans" font-size="11px" font-weight="800" fill="#059669">&#8226; ASan: stack-buffer-overflow (Crash saved to corpus)</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

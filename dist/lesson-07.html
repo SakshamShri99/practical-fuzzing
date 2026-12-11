@@ -1,0 +1,934 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Applying the ideas to real projects · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">REAL PROJECTS</span><p class="lesson-number">CHAPTER 07 / 10</p><details class="chapter-toc" open><summary>In this chapter · 15 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-59">What the real-project examples illustrate</a><a href="#section-60" class="toc-exercise">Worked example 10</a><a href="#section-61">Example 10 walkthrough</a><a href="#section-62" class="toc-exercise">Worked example 11</a><a href="#section-63">Example 11 walkthrough</a><a href="#section-64" class="toc-exercise">Worked example 12</a><a href="#section-65">Example 12 walkthrough</a><a href="#section-66" class="toc-exercise">Worked example 13</a><a href="#section-67">Example 13 walkthrough</a><a href="#section-68" class="toc-exercise">Worked example 14</a><a href="#section-69">Example 14 walkthrough</a><a href="#section-70" class="toc-exercise">Worked example 15</a><a href="#section-71">Example 15 walkthrough</a><a href="#section-72" class="toc-exercise">Worked example 16</a><a href="#section-73">Example 16 walkthrough</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Real-world targets</div><h1>Applying the ideas to real projects</h1><p class="reader-lede">This chapter collects the real-project examples from the workshop: packet parsers, image and media tools, graphics libraries, and ClamAV. I focus on how their dependencies and APIs change the build and harness decisions.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>tcpdump/libpcap, libtiff, FFmpeg and ImageMagick</li><li>Finding a suitable entry point for libEMF and libgd</li><li>Why ClamAV illustrates the cost of initialization and the value of a reusable harness</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-59"><div class="section-meta">EXPLANATION</div><h2>What the real-project examples illustrate</h2><p>The workshop used several open-source projects to show how the same fuzzing method changes across applications. Packet parsing in tcpdump/libpcap, media decoding in libtiff and FFmpeg, ImageMagick delegates, graphics-library APIs, and ClamAV initialization each expose a different build or harness problem.</p><p>I have grouped those examples here to explain the decisions behind the commands: which component receives the bytes, which dependency needs instrumentation, and what state can be initialized once versus reset for each input. The examples and issue references come from the workshop material; they are not claims that I discovered those vulnerabilities.</p></section><section class="course-section" id="section-60"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 10: Packet parsing in tcpdump and libpcap</h2>
+        <h3 id="section-60-heading-1">Fuzzing tcpdump and libpcap</h3>
+<p><strong>What this example demonstrates: Learn how to fuzz tcpdump using AFL++ and ASan</strong></p>
+
+<p>This example illustrates the packet-parsing boundary in <code>tcpdump</code> and how an input capture reaches the decoder.</p>
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> `tcpdump` and `libpcap` are already cloned and compiled with AddressSanitizer inside <code>~/fuzzing_training/excercises/tcpdump</code> (pre-compiled binary at <code>~/fuzzing_training/excercises/tcpdump/build/bin/tcpdump</code>). You can navigate directly with <code>cd ~/fuzzing_training/excercises/tcpdump</code>. </p>
+</aside>
+<p>Clone the <code>tcpdump</code> and <code>libpcap</code> source repositories (if compiling manually outside the VM):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/the-tcpdump-group/tcpdump.git
+cd tcpdump
+git clone https://github.com/the-tcpdump-group/libpcap.git
+cd libpcap
+</code></pre></div>
+<p>Exercise tasks:</p>
+<ol type="1">
+<li>Compile <code>libpcap</code> with <code>afl-cc</code> / <code>afl-gcc</code> and AddressSanitizer.</li>
+<li>Compile <code>tcpdump</code> against the locally built <code>libpcap</code>.</li>
+<li>Minimize the packet capture corpus (<code>.pcap</code> files) using <code>afl-cmin</code>.</li>
+<li>Launch <code>afl-fuzz</code> against <code>tcpdump</code>.</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-61"><div class="section-meta">WALKTHROUGH</div><h2>Example 10 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-61-heading-1">Fuzzing tcpdump and libpcap</h3>
+<p>Clone the source code repositories:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/the-tcpdump-group/tcpdump.git
+cd tcpdump
+git clone https://github.com/the-tcpdump-group/libpcap.git
+cd libpcap
+</code></pre></div>
+<h3 id="section-61-heading-2">Compile libpcap</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./autogen.sh
+CC=afl-gcc CFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; LDFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; ./configure --enable-shared=no --prefix=$(pwd)/build
+make -j$(nproc)
+make install
+</code></pre></div>
+<p>We specify <code>--prefix=$(pwd)/build</code> to install the instrumented library locally rather than system-wide.</p>
+<p>Install build dependencies if needed:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install flex bison
+</code></pre></div>
+<h3 id="section-61-heading-3">Compile tcpdump</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ..
+./autogen.sh
+CC=afl-gcc CFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; LDFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; CPPFLAGS=-I&#34;$(pwd)/libpcap/build/include/&#34; LDFLAGS=&#34;-L$(pwd)/libpcap/build/lib/&#34; ./configure --prefix=$(pwd)/build
+make -j$(nproc) 
+make install
+</code></pre></div>
+<p>Upon successful compilation, the instrumented <code>tcpdump</code> binary will be located in <code>build/bin/</code>.</p>
+<h3 id="section-61-heading-4">Command Line Options</h3>
+<p>Review the command-line options supported by <code>tcpdump</code> to choose effective parsing flags:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd build/bin
+./tcpdump --help
+</code></pre></div>
+<p>We will see multiple command-line options supported by <code>tcpdump</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">Usage: tcpdump [-AbdDefhHIJKlLnNOpqStuUvxX#] [ -B size ] [ -c count ] [--count]
+                [ -C file_size ] [ -E algo:secret ] [ -F file ] [ -G seconds ]
+                [ -i interface ] [ --immediate-mode ] [ -j tstamptype ]
+                [ -M secret ] [ --number ] [ --print ] [ -Q in|out|inout ]
+                [ -r file ] [ -s snaplen ] [ -T type ] [ --version ]
+                [ -V file ] [ -w file ] [ -W filecount ] [ -y datalinktype ]
+                [ --time-stamp-precision precision ] [ --micro ] [ --nano ]
+                [ -z postrotate-command ] [ -Z user ] [ expression ]
+</code></pre></div>
+<p>Test <code>tcpdump</code> by parsing a sample PCAP file with verbose output:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./tcpdump -vv -ee -nnr ../../tests/aarp-heapoverflow-1.pcap
+</code></pre></div>
+<aside class="source-note"><p> When fuzzing other software, inspect the available command-line flags (<code>--help</code> or <code>man</code>) to select options that maximize parser depth and exercise complex file decoding. </p>
+</aside>
+<p>The output verifies that <code>tcpdump</code> parses the PCAP file correctly:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">reading from file tests/aarp-heapoverflow-1.pcap, link-type EN10MB (Ethernet), snapshot length 14
+01:27:12.808464432 30:30:30:30:30:30 &gt; 30:30:30:30:30:30, ethertype Appletalk ARP (0x80f3), length 262144: aarp  [|aarp]
+</code></pre></div>
+<h3 id="section-61-heading-5">Corpus Preparation and Minimization</h3>
+<p>The <code>tests/</code> directory contains numerous sample <code>.pcap</code> files that serve as an initial seed corpus. However, many test cases trigger redundant code paths. We use <code>afl-cmin</code> to deduplicate and minimize the corpus:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cmin -i tests -o mincorpus -m none -- ./tcpdump -vv -ee -nnr @@
+</code></pre></div>
+<p>You should see output similar to: <img src="img/9a7292ab6f4b8503.gif" alt="afl-cmin" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: afl-cmin" width="823" height="514"></p>
+<aside class="source-note"><p><strong>Corpus Minimization Note:</strong> Total files in the tests directory were <strong>1,283</strong>, but after minimization only <strong>433</strong> files remained. This means only 433 files triggered unique code paths. Minimization saves substantial CPU cycles by eliminating redundant executions. </p>
+</aside>
+<h3 id="section-61-heading-6">Start Fuzzing</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i mincorpus -o fuzzoutput -m none -- ./tcpdump -vv -ee -nnr @@
+</code></pre></div>
+<p>You should see the AFL++ status screen: <img src="img/e06a07df05aa38f3.gif" alt="tcpdump-fuzz" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: tcpdump-fuzz" width="799" height="553"></p>
+<h3 id="section-61-heading-7">Results</h3>
+<p>Real-world CVEs and patches discovered in <code>tcpdump</code>:</p>
+<ul>
+<li><a href="https://github.com/the-tcpdump-group/tcpdump/commit/32027e199368dad9508965aae8cd8de5b6ab5231" target="_blank" rel="noopener noreferrer">CVE Fix Commit 32027e1</a></li>
+<li><a href="https://github.com/the-tcpdump-group/tcpdump/commit/b402a7dc8471ed9b2ec85407a0c3a6f1e485d1b1" target="_blank" rel="noopener noreferrer">CVE Fix Commit b402a7d</a></li>
+<li><a href="https://github.com/the-tcpdump-group/tcpdump/commit/92d636a906d450f9bd344ee312cfa9c88c3d2bd6" target="_blank" rel="noopener noreferrer">CVE Fix Commit 92d636a</a></li>
+</ul>
+<p>These examples demonstrate how coverage-guided fuzzing and AddressSanitizer uncover critical memory corruption vulnerabilities in production network protocol parsers.</p>
+
+
+      </div></details></section><section class="course-section" id="section-62"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 11: The libtiff utility workflow</h2>
+        <h3 id="section-62-heading-1">Fuzzing libtiff</h3>
+<p><strong>What this example demonstrates: Learn how to compile and fuzz libtiff utilities with AddressSanitizer</strong></p>
+
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> `libtiff` is already cloned and pre-compiled with AddressSanitizer inside <code>~/fuzzing_training/excercises/libtiff</code>. All utilities (`tiffinfo`, `tiffcrop`, `tiff2pdf`, etc.) are ready in <code>~/fuzzing_training/excercises/libtiff/build/bin/</code> and seed files are in <code>inTIFF/</code>. You can jump directly there via <code>cd ~/fuzzing_training/excercises/libtiff/build/bin</code>! </p>
+</aside>
+<p>Clone the <code>libtiff</code> repository (if building manually outside the VM):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://gitlab.com/libtiff/libtiff.git
+</code></pre></div>
+<p>Exercise tasks:</p>
+<ol type="1">
+<li>Compile and install <code>libtiff</code> with <code>afl-cc</code>, AddressSanitizer, and a local <code>--prefix</code>.</li>
+<li>Inspect command-line flags for utilities such as <code>tiffinfo</code>, <code>tiffcrop</code>, or <code>tiff2pdf</code>.</li>
+<li>Gather a seed corpus of TIFF images (e.g., from the AFL++ sample image corpus).</li>
+<li>Run <code>afl-fuzz</code> against <code>tiffinfo</code> or another <code>libtiff</code> utility.</li>
+</ol>
+<aside class="source-note"><p> Note: Command-line options such as <code>-ee -vv -nnr</code> are specific to <code>tcpdump</code>. Always use <code>--help</code> to inspect the flags supported by the specific utility you are fuzzing. </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-63"><div class="section-meta">WALKTHROUGH</div><h2>Example 11 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-63-heading-1">Fuzzing libtiff</h3>
+<h4 id="section-63-heading-2">Get the source code</h4>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://gitlab.com/libtiff/libtiff.git
+</code></pre></div>
+<h4 id="section-63-heading-3">Compile and Install</h4>
+<p>Compile and install using <code>afl-cc</code> and AddressSanitizer. We pass <code>--prefix=$(pwd)/build</code> to keep the installation self-contained in the local build directory:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd libtiff
+./autogen.sh
+CC=afl-cc CXX=afl-c++ CFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; CXXFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; LDFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; ./configure --disable-shared --prefix=$(pwd)/build
+make -j$(nproc)
+make install
+</code></pre></div>
+<p>This installs the compiled <code>libtiff</code> utilities into <code>build/bin/</code>.</p>
+<h4 id="section-63-heading-4">Inspect tiffinfo Usage</h4>
+<p>Navigate to the build directory and run <code>./tiffinfo</code> to view supported options:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd build/bin
+./tiffinfo
+</code></pre></div>
+<p>The utility prints its usage information:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">LIBTIFF, Version 4.5.0
+Copyright (c) 1988-1996 Sam Leffler
+Copyright (c) 1991-1996 Silicon Graphics, Inc.
+
+Display information about TIFF files
+
+usage: tiffinfo [options] input...
+where options are:
+ -D             read data
+ -i             ignore read errors
+ -c             display data for grey/color response curve or colormap
+ -d             display raw/decoded image data
+ -f lsb2msb     force lsb-to-msb FillOrder for input
+ -f msb2lsb     force msb-to-lsb FillOrder for input
+ -j             show JPEG tables
+ -o offset      set initial directory offset
+ -r             read/display raw image data instead of decoded data
+ -s             display strip offsets and byte counts
+ -w             display raw data in words rather than bytes
+ -z             enable strip chopping
+ -M size        set the memory allocation limit in MiB. 0 to disable limit
+ -#             set initial directory (first directory is # 0)
+</code></pre></div>
+<h4 id="section-63-heading-5">Verify AddressSanitizer Integration</h4>
+<p>Verify that ASan and UBSan are compiled into the binary using <code>checksec</code> (pre-installed in the workshop environment; on fresh Ubuntu systems run <code>sudo apt install checksec</code>):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">checksec ./tiffinfo
+</code></pre></div>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">[*] &#39;~/fuzzing_training/excercises/libtiff/build/bin/tiffinfo&#39;
+    Arch:     amd64-64-little
+    RELRO:    Partial RELRO
+    Stack:    No canary found
+    NX:       NX enabled
+    PIE:      PIE enabled
+    ASAN:     Enabled
+    UBSAN:    Enabled
+</code></pre></div>
+<p>Deactivate the Python virtual environment:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">deactivate
+</code></pre></div>
+<h3 id="section-63-heading-6">Fuzzing libtiff</h3>
+<p>Provide a seed corpus of TIFF images (e.g., in <code>inTIFF/</code>) and launch <code>afl-fuzz</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i inTIFF -o OutTIFF -m none -- ./tiffinfo @@
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-64"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 12: The FFmpeg workflow</h2>
+        <p><strong>What this example demonstrates: Fuzzing FFmpeg</strong></p>
+
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> `FFmpeg` is already cloned and pre-compiled with AddressSanitizer inside <code>~/fuzzing_training/excercises/FFmpeg/build/bin/ffmpeg</code>. A sample seed corpus is available in <code>build/bin/mininput/</code>. You can navigate directly via <code>cd ~/fuzzing_training/excercises/FFmpeg</code>! </p>
+</aside>
+<ul>
+<li>Get the source code (if building from scratch outside the VM):</li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/FFmpeg/FFmpeg.git
+</code></pre></div>
+<ol type="1">
+<li>Install required multimedia development dependencies (<code>libmp3lame-dev</code>, <code>libopus-dev</code>, <code>libvorbis-dev</code>, <code>libx264-dev</code>, etc.).</li>
+<li>Configure FFmpeg using <code>afl-cc</code> and <code>--prefix=$(pwd)/build</code>.</li>
+<li>Compile with AddressSanitizer (<code>AFL_USE_ASAN=1</code>).</li>
+<li>Collect and minimize a seed corpus of multimedia samples using <code>afl-cmin</code>.</li>
+<li>Run parallel fuzzing (<code>-M master</code> and <code>-S slave1</code>) against <code>./ffmpeg -i @@ test</code>.</li>
+</ol>
+<aside class="source-note"><p> Note: Flags such as <code>-ee -vv -nnr</code> are specific to <code>tcpdump</code>. Always use <code>--help</code> for the target binary you want to fuzz. </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-65"><div class="section-meta">WALKTHROUGH</div><h2>Example 12 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-65-heading-1">Fuzzing FFmpeg</h3>
+<p>Clone the source code repository:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/FFmpeg/FFmpeg.git
+</code></pre></div>
+<p>Install required codecs and libraries:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install libmp3lame-dev libopus-dev libvorbis-dev libx264-dev libx265-dev libnuma-dev libass-dev nasm
+</code></pre></div>
+<p>Configure FFmpeg:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./configure --prefix=$(pwd)/build --enable-libmp3lame --enable-libopus --enable-libvorbis --enable-libx264 --enable-libx265 --enable-nonfree --enable-debug --enable-gpl --cc=afl-cc --cxx=afl-cc
+</code></pre></div>
+<p>Compile with AddressSanitizer and install locally:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">AFL_USE_ASAN=1 make -j$(nproc)
+make install
+</code></pre></div>
+<p>The compiled <code>ffmpeg</code> binary will be available in <code>build/bin/</code>.</p>
+<p>Verify AddressSanitizer instrumentation using <code>checksec</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">checksec ./build/bin/ffmpeg
+</code></pre></div>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">[*] &#39;~/fuzzing_training/excercises/FFmpeg/build/bin/ffmpeg&#39;
+    Arch:     amd64-64-little
+    RELRO:    Partial RELRO
+    Stack:    No canary found
+    NX:       NX enabled
+    PIE:      PIE enabled
+    ASAN:     Enabled
+    UBSAN:    Enabled
+</code></pre></div>
+<h3 id="section-65-heading-2">Collect and Minimize Corpus</h3>
+<p>Download sample audio/video files (e.g. from MPlayer samples):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cmin -i corpus -o mincorpus -m none -- ./build/bin/ffmpeg -i @@ test
+</code></pre></div>
+<h3 id="section-65-heading-3">Parallel Fuzzing</h3>
+<p>Launch master and secondary instances:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -M master -i mincorpus -o out -m none -- ./build/bin/ffmpeg -i @@ test
+afl-fuzz -S slave1 -i mincorpus -o out -m none -- ./build/bin/ffmpeg -i @@ test
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-66"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 13: ImageMagick and its dependencies</h2>
+        <h3 id="section-66-heading-1">Fuzzing ImageMagick</h3>
+<p><strong>What this example demonstrates: Compile and fuzz ImageMagick with AddressSanitizer</strong></p>
+
+<p>Clone the ImageMagick repository:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/imagemagick/imagemagick
+</code></pre></div>
+<aside class="source-note"><p> Note: ImageMagick utilizes numerous third-party delegate libraries (such as <code>libtiff</code>, <code>libjpeg</code>, <code>zlib</code>, and <code>libpng</code>) to decode different file formats. Ensure required delegate libraries are installed before configuring. </p>
+</aside>
+<aside class="source-note"><p> When compiling delegate libraries with sanitizers, install them into a local prefix rather than system directories (<code>/usr/lib</code>) to avoid destabilizing host operating system tools. </p>
+</aside>
+<p><strong>Note:</strong> It is good practice to snapshot your virtual machine before compiling extensive system libraries.</p>
+<p>Exercise tasks:</p>
+<ol type="1">
+<li>Install required delegate dependencies.</li>
+<li>Configure and compile ImageMagick with <code>afl-cc</code> and AddressSanitizer.</li>
+<li>Prepare an image seed corpus.</li>
+<li>ImageMagick and its dependencies&#39;s <code>magick</code> / <code>convert</code> utility with <code>afl-fuzz</code>.</li>
+</ol>
+<aside class="source-note"><p> Note: Always consult <code>--help</code> or manual pages to select the appropriate command-line options for image conversion. </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-67"><div class="section-meta">WALKTHROUGH</div><h2>Example 13 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-67-heading-1">Fuzzing ImageMagick</h3>
+<p>Build:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./configure --prefix=$(pwd)/build CC=&#34;afl-cc&#34; CXX=&#34;afl-c++&#34;
+AFL_USE_ASAN=1 make -j$(nproc)
+make install
+</code></pre></div>
+<h3 id="section-67-heading-2">Manual Dependency Compilation</h3>
+<p><strong>PLEASE TAKE A SNAPSHOT OF THE VM BEFORE PROCEEDING WITH COMPILATION.</strong></p>
+<p>Clone Repos and all dependencies first:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone --depth 1 https://github.com/imagemagick/imagemagick
+git clone --depth 1 https://gitlab.com/libtiff/libtiff
+git clone --depth 1 https://github.com/strukturag/libde265
+git clone --depth 1 https://github.com/strukturag/libheif
+git clone --depth 1 https://github.com/uclouvain/openjpeg
+git clone --depth 1 https://github.com/webmproject/libwebp
+git clone --depth 1 https://github.com/madler/zlib
+git clone --depth 1 https://github.com/libjpeg-turbo/libjpeg-turbo
+git clone https://git.savannah.nongnu.org/r/freetype/freetype2.git/
+git clone --depth 1 https://github.com/xz-mirror/xz
+git clone --depth 1 https://github.com/libraw/libraw
+git clone --depth 1 https://github.com/pnggroup/libpng
+git clone --depth 1 https://github.com/mm2/Little-CMS
+git clone https://www.cl.cam.ac.uk/~mgk25/git/jbigkit # does not support shallow
+git clone --depth 1 https://gitlab.com/federicomenaquintero/bzip2.git
+</code></pre></div>
+<p>Build All:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">export CC=afl-gcc
+export CXX=afl-g++
+
+cd zlib/
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd xz/
+make clean
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links --disable-scripts --disable-doc --disable-shared --with-pic=yes
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libpng/
+make clean
+cmake . -DPNG_SHARED=off
+#CC=afl-gcc CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libjpeg-turbo/
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; cmake . -DENABLE_STATIC=on -DENABLE_SHARED=off
+make clean
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libtiff/
+make clean
+autoreconf -fiv
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+make clean
+AFL_HARDEN=1 make -j8
+cd ..
+
+cd Little-CMS/
+make clean
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libraw/
+make clean
+autoreconf -fiv
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared --with-pic=yes --disable-examples PKG_CONFIG_PATH=&#34;$WORK/lib/pkgconfig&#34; CXXFLAGS=&#34;$CXXFLAGS -DLIBRAW_USE_CALLOC_INSTEAD_OF_MALLOC=on -fsanitize=address,undefined&#34;
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd freetype2/
+make clean
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./autogen.sh
+CXXFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+sudo AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libde265/
+make clean
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan -std=c++11 -pthread&#34; ./autogen.sh
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan -std=c++11 -pthread&#34; ./configure --disable-shared
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libheif/
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./autogen.sh
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared --disable-go
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libwebp/
+sudo make clean
+#CC=afl-gcc CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; cmake . -DENABLE_STATIC=on -DENABLE_SHARED=off
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./autogen.sh
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+sudo AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd libjpeg-turbo/
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; cmake . -DENABLE_STATIC=on -DENABLE_SHARED=off
+make clean
+sudo AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+
+cd imagemagick/
+CFLAGS=&#34;-fPIC -fsanitize=address,undefined&#34; LDFLAGS=&#34;-lubsan&#34; ./configure --disable-shared
+AFL_HARDEN=1 make -j8
+sudo make install
+cd ..
+</code></pre></div>
+<aside class="source-note"><p><strong>Pre-built in Workshop VM:</strong> ImageMagick and its primary delegates are already pre-compiled with AddressSanitizer inside <code>~/fuzzing_training/excercises/imagemagick/build/bin/</code>. You can run the instrumented binary directly: </p>
+</aside>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/imagemagick/build/bin
+./magick in/1.tiff /dev/null
+</code></pre></div>
+<p>You can verify sanitizer instrumentation and security mitigations on the compiled binary using <code>checksec</code>:</p>
+<p>Fuzz, minimize it and can fuzz it with following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -- ./magick @@ /dev/null
+</code></pre></div>
+<p>Distribute the campaign with 1 Master instance and multiple Secondary instances scaled to your CPU core count:</p>
+<aside class="source-note"><p><strong>Disk Space Tip:</strong> ImageMagick frequently generates temporary files in <code>/tmp</code> during image processing. When running extended fuzzing campaigns, monitor <code>/tmp</code> or configure a periodic cleanup cron job to avoid exhausting available disk space. </p>
+</aside>
+<p>The workshop cited the following ImageMagick issues as reference cases:</p>
+<ul>
+<li><a href="https://github.com/ImageMagick/ImageMagick/commit/6ee5059cd3ac8d82714a1ab1321399b88539abf0" target="_blank" rel="noopener noreferrer">ImageMagick Commit 6ee5059: Heap Overflow Fix</a></li>
+<li><a href="https://github.com/ImageMagick/ImageMagick6/commit/1aea203eb36409ce6903b9e41fe7cb70030e8750" target="_blank" rel="noopener noreferrer">ImageMagick Commit 1aea203: Memory Handling Patch</a></li>
+<li><a href="https://github.com/ImageMagick/ImageMagick/commit/9a9896fce95d09e5e47b86baccbe1ce1a2fca76b" target="_blank" rel="noopener noreferrer">ImageMagick Commit 9a9896f: Upstream Security Fix</a></li>
+</ul>
+<p>Root Cause Analysis: <a href="https://www.mcafee.com/blogs/other-blogs/mcafee-labs/fuzzing-imagemagick-and-digging-deeper-into-cve-2020-27829/" target="_blank" rel="noopener noreferrer">imagemagick blog</a></p>
+
+
+      </div></details></section><section class="course-section" id="section-68"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 14: A libEMF harness</h2>
+        <h3 id="section-68-heading-1">Fuzzing libemf</h3>
+<p><strong>What this example demonstrates: Harness Writing</strong></p>
+
+<p>Write a custom harness to fuzz <strong>libEMF</strong>. The official project and source tarball are available at <a href="https://libemf.sourceforge.net/" target="_blank" rel="noopener noreferrer">libEMF on SourceForge</a>.</p>
+<aside class="source-note"><p><strong>Hint:</strong> Sample utilities are included in the source archive (such as <code>printemf.c</code> and <code>tests/example2.c</code>). Inspect them to see how EMF records are loaded and parsed. </p>
+</aside>
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> `libemf` is already extracted and compiled with AddressSanitizer inside <code>~/fuzzing_training/excercises/libemf</code>. You can navigate directly to <code>cd ~/fuzzing_training/excercises/libemf/tests</code> to inspect <code>example2.c</code> and compile the harness! </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-69"><div class="section-meta">WALKTHROUGH</div><h2>Example 14 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-69-heading-1">Download and Extract Archive</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">wget https://liquidtelecom.dl.sourceforge.net/project/libemf/libemf/1.0.13/libemf-1.0.13.tar.gz
+tar -zxvf libemf-1.0.13.tar.gz
+mv libemf-1.0.13 libemf
+</code></pre></div>
+<h3 id="section-69-heading-2">Compile and Install with AFL++ Instrumentation</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CC=afl-cc CXX=afl-c++ CFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; CXXFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; LDFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; ./configure --disable-shared --prefix=$(pwd)/build
+make -j$(nproc)
+make install
+</code></pre></div>
+<p>It will install libemf inside build directory.</p>
+<h3 id="section-69-heading-3">Write Harness</h3>
+<p>Now we need to check if  any existing code which we can use as a harness? If you see inside libemf directory, you will notice tests directory. if you open example2.c inside that, you will see following:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+ * Checkout program for the EMF library
+ * Copyright (C) 2002, 2003 lignum Computing, Inc. &lt;dallenbarnett@users.sourceforge.net&gt;
+ * $Id: example2.c 70 2015-11-21 21:14:35Z dallenbarnett $
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *
+ */
+
+#include &lt;libEMF/emf.h&gt;
+
+const char* USAGE = &#34;usage: %s emf\n&#34;;
+
+int main ( int argc, char* argv[] )
+{
+  (void)argc;
+  (void)argv;
+
+  HWND desktop;
+  HDC dc;
+
+  HENHMETAFILE mfh;
+
+  PCSTR filename = &#34;example2.emf&#34;;
+  PCSTR description = &#34;Test metafile created\0with libEMF\0&#34;;
+  HDC metaDC;
+
+  if ( argc &lt; 2 ) {
+    fprintf( stderr, USAGE, argv[0] );
+    return 1;
+  }
+
+  desktop = GetDesktopWindow();
+  dc = GetDC( desktop );
+
+  mfh = GetEnhMetaFile( argv[1] );
+
+  if ( mfh == 0 ) {
+    fprintf( stderr, &#34;could not interpret file \&#34;%s\&#34;\n&#34;, argv[1] );
+    return 1;
+  }
+
+  metaDC = CreateEnhMetaFile( dc, filename, 0, description );
+
+  PlayEnhMetaFile( metaDC, mfh, 0 );
+
+  DeleteEnhMetaFile( mfh );
+
+  mfh = CloseEnhMetaFile( metaDC );
+  DeleteEnhMetaFile( mfh );
+  DeleteDC( metaDC );
+
+  return 0;
+}
+
+</code></pre></div>
+<p>We can customize this code a bit, remove printf statements and compile it with AFL++ as below(remember to ASAN and UBSAN else you will get build errors, also use same compiler which you have used for compiling libemf like afl-c++ or afl-g++ etc..)&#34;</p>
+<h3 id="section-69-heading-4">Compile Harness</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/libemf/tests
+afl-c++ -fsanitize=address,undefined example2.c -o example2 -I../build/include -L../build/lib -lEMF
+</code></pre></div>
+<p>This will create an executable file example2. We can check it with checksec and see asan,ubsan is enabled. We can also use &#34;nm -na&#34; command to see that its instrumented with afl.</p>
+<h3 id="section-69-heading-5">Fuzz</h3>
+<p>Now we can collect some EMF file from the internet and fuzz it like below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i emfs -o outEMF -m none -- ./example2 @@
+</code></pre></div>
+<p>AFL++ initializes and begins fuzzing, rapidly exploring execution states.</p>
+
+
+      </div></details></section><section class="course-section" id="section-70"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 15: A libgd conversion harness</h2>
+        <h3 id="section-70-heading-1">Fuzzing libgd</h3>
+<p><strong>What this example demonstrates: Harness writing and building against local library prefixes</strong></p>
+
+<p>Write a harness to fuzz TIFF to PNG conversion in <code>libgd</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/libgd/libgd.git
+</code></pre></div>
+<aside class="source-note"><p><strong>Hint:</strong> Existing test programs and conversion utilities in the repository provide useful reference implementations for constructing a fuzzing harness. </p>
+</aside>
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> `libgd` is already compiled with AddressSanitizer inside <code>~/fuzzing_training/excercises/libgd</code>. The reference harness (`tiff2png.c`), binary, and seed files are ready in <code>examples/</code>. You can navigate directly via <code>cd ~/fuzzing_training/excercises/libgd/examples</code>! </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-71"><div class="section-meta">WALKTHROUGH</div><h2>Example 15 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-71-heading-1">Clone the Repository</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/libgd/libgd.git
+</code></pre></div>
+<h3 id="section-71-heading-2">Compile</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">libtoolize --force
+aclocal
+autoheader
+automake --force-missing --add-missing
+autoconf
+CC=afl-gcc CXX=afl-g++ CFLAGS=&#34;-fPIC -g -fsanitize=address -fno-omit-frame-pointer&#34; CXXFLAGS=&#34;-fPIC -g -fsanitize=address -fno-omit-frame-pointer&#34; LDFLAGS=&#34;-g -fsanitize=address -fno-omit-frame-pointer&#34; ./configure --prefix=$(pwd)/build --disable-shared
+make -j$(nproc)
+make install
+</code></pre></div>
+<p>This will compile and install in build directory.</p>
+<h3 id="section-71-heading-3">Harness</h3>
+<p>Examples, we will see following code in tiffread.c:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+ * You can fetch a set of samples TIFF images here:
+ * ftp://ftp.remotesensing.org/pub/libtiff/
+ * (pics-x.y.z.tar.gz)
+ */
+
+#include &lt;gd.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+int main()
+{
+        gdImagePtr im;
+        FILE *fp;
+        char path[9][2048];
+        int i;
+        char dst[2048];
+
+        sprintf(path[0], &#34;cramps-tile.tif&#34;);
+        sprintf(path[1], &#34;cramps.tif&#34;);
+        sprintf(path[2], &#34;ycbcr-cat.tif&#34;);
+        sprintf(path[3], &#34;jello.tif&#34;);
+        sprintf(path[4], &#34;caspian.tif&#34;);
+        sprintf(path[5], &#34;strike.tif&#34;);
+        sprintf(path[6], &#34;off_luv24.tif&#34;);
+        sprintf(path[7], &#34;off_l16.tif&#34;);
+        sprintf(path[8], &#34;fax2d.tif&#34;);
+
+        for (i = 0; i &lt; 9; i++) {
+                printf(&#34;opening %s\n&#34;, path[i]);
+                fp = fopen(path[i], &#34;rb&#34;);
+                if (!fp) {
+                        printf(&#34;failed, cannot open file\n&#34;);
+                        return 1;
+                }
+
+                im = gdImageCreateFromTiff(fp);
+                fclose(fp);
+                if (!im) {
+                        fprintf(stderr, &#34;Can&#39;t load TIFF image %s\n&#34;, path[i]);
+                        return 1;
+                }
+
+                sprintf(dst, &#34;%i.png&#34;, i);
+
+                fp = fopen(dst, &#34;wb&#34;);
+                if (!fp) {
+                        fprintf(stderr, &#34;Can&#39;t save png image fromtiff.png\n&#34;);
+                        gdImageDestroy(im);
+                        return 1;
+                }
+
+                gdImagePng(im, fp);
+                fclose(fp);
+                gdImageDestroy(im);
+        }
+        return 0;
+}
+</code></pre></div>
+<p>Analysis using gdImageCreateFromTiff and then inside a for loop calls gdImagepng function, this is where conversion happens. We can modify this code as following to suit our needs:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+ * You can fetch a set of samples TIFF images here:
+ * ftp://ftp.remotesensing.org/pub/libtiff/
+ * (pics-x.y.z.tar.gz)
+ */
+
+#include &lt;gd.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+int main(int argc, char** argv)
+{
+        gdImagePtr im;
+        FILE *fp;
+        char dst[2048];
+
+        fp = fopen(argv[1], &#34;rb&#34;);
+        if (!fp) {
+                printf(&#34;failed, cannot open file\n&#34;);
+                return 1;
+        }
+
+        im = gdImageCreateFromTiff(fp);
+        fclose(fp);
+        if (!im) {
+                fprintf(stderr, &#34;Can&#39;t load TIFF image %s\n&#34;, argv[1]);
+                return 1;
+        }
+
+        fp = fopen(argv[2], &#34;wb&#34;);
+        if (!fp) {
+                fprintf(stderr, &#34;Can&#39;t save png image fromtiff.png\n&#34;);
+                gdImageDestroy(im);
+                return 1;
+        }
+        gdImagePng(im, fp);
+        fclose(fp);
+        gdImageDestroy(im);
+
+        return 0;
+}
+</code></pre></div>
+<h3 id="section-71-heading-4">Compile Harness</h3>
+<p>Save this file as tiff_fuzz.c and then compile it as below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-gcc -fsanitize=address tiff2png.c -o tiff2png -I../build/include -L ../build/lib  -lgd -ltiff -lpng -lm
+</code></pre></div>
+<p>Collect sample TIFF images and place them in the <code>inTIFF/</code> seed corpus directory.</p>
+<h3 id="section-71-heading-5">Launching the Fuzzing Campaign</h3>
+<p>Execute the fuzzer with the following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i inTIFF -o outTIFF -m none -- ./tiff2png @@ /dev/null
+</code></pre></div>
+<p>AFL++ will rapidly discover new execution paths. To explore writing additional harnesses, review the sample utilities inside the project source tree or fuzz binaries located in <code>build/bin/</code>.</p>
+
+
+      </div></details></section><section class="course-section" id="section-72"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 16: ClamAV and reusable initialization</h2>
+        <h3 id="section-72-heading-1">Fuzzing ClamAV with persistent mode and shared memory</h3>
+<p><strong>What this example demonstrates: Harness Writing and use persistent mode and shared memory</strong></p>
+
+<p>Harness file scanning feature, following is the git repo:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/Cisco-Talos/clamav.git
+</code></pre></div>
+<aside class="source-note"><p><strong>VM Pre-built Target:</strong> `clamav` is already cloned and pre-compiled with AFL++ inside <code>~/fuzzing_training/excercises/clamav</code>. The persistent memory harness (<code>fuzz_harness.c</code>) and corpus (<code>clamav-fuzz-corpus/</code>) are ready. Navigate directly via <code>cd ~/fuzzing_training/excercises/clamav</code>! </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-73"><div class="section-meta">WALKTHROUGH</div><h2>Example 16 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-73-heading-1">Clone the Repository</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/Cisco-Talos/clamav.git
+</code></pre></div>
+<h3 id="section-73-heading-2">Dependencies</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install libmilter-dev libcurl4-openssl-dev libssl-dev libjson-c-dev libbz2-dev check 
+
+</code></pre></div>
+<h3 id="section-73-heading-3">Compile</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd clamav
+export CC=afl-clang-fast
+export CXX=afl-clang-fast++
+cd cmake
+cmake --build ..
+cmake --build ./build --target install -- DESTDIR=$(pwd)/build
+unset CC
+unset CXX
+</code></pre></div>
+<p>Or, alternatively:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd clamav
+export CC=afl-clang-fast
+export CXX=afl-clang-fast++
+cmake -S . -B ./build 
+cmake --build ./build
+cmake --build ./build --target install -- DESTDIR=$(pwd)/build
+unset CC
+unset CXX
+</code></pre></div>
+<p>This will compile and install clamav on the local system.</p>
+<h3 id="section-73-heading-4">Harness</h3>
+<p>Simple Harness which will use Disk IO and scan provided file:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;unistd.h&gt;
+#include &lt;string.h&gt;
+#include &lt;clamav.h&gt;
+
+int main(int argc, char *argv[]) {
+    int ret;
+    struct cl_engine *engine;
+    const char *virusName = NULL;
+    unsigned long int scanned = 0;
+
+    // Initialize ClamAV
+    if ((ret = cl_init(CL_INIT_DEFAULT)) != CL_SUCCESS) {
+        fprintf(stderr, &#34;cl_init() error: %s\n&#34;, cl_strerror(ret));
+        return 1;
+    }
+
+    // Create a new ClamAV engine
+    if (!(engine = cl_engine_new())) {
+        fprintf(stderr, &#34;cl_engine_new() error\n&#34;);
+        return 1;
+    }
+
+    // Load signature database
+    /*
+    if ((ret = cl_load(cl_retdbdir(), engine, NULL, CL_DB_STDOPT)) != CL_SUCCESS) {
+        fprintf(stderr, &#34;cl_load() error: %s\n&#34;, cl_strerror(ret));
+        cl_engine_free(engine);
+        return 1;
+    }
+    */
+    // Compile the engine
+    if ((ret = cl_engine_compile(engine)) != CL_SUCCESS) {
+        fprintf(stderr, &#34;cl_engine_compile() error: %s\n&#34;, cl_strerror(ret));
+        cl_engine_free(engine);
+        return 1;
+    }
+
+    // Define and initialize the scanning options structure
+    struct cl_scan_options scan_options;
+    memset(&amp;scan_options, 0, sizeof(scan_options));
+
+    scan_options.general = CL_SCAN_GENERAL_ALLMATCHES |
+                           CL_SCAN_GENERAL_COLLECT_METADATA |
+                           CL_SCAN_GENERAL_HEURISTICS |
+                           CL_SCAN_GENERAL_HEURISTIC_PRECEDENCE |
+                           CL_SCAN_GENERAL_UNPRIVILEGED;
+
+    scan_options.parse = CL_SCAN_PARSE_ARCHIVE |
+                         CL_SCAN_PARSE_ELF |
+                         CL_SCAN_PARSE_PDF |
+                         CL_SCAN_PARSE_SWF |
+                         CL_SCAN_PARSE_HWP3 |
+                         CL_SCAN_PARSE_XMLDOCS |
+                         CL_SCAN_PARSE_MAIL |
+                         CL_SCAN_PARSE_OLE2 |
+                         CL_SCAN_PARSE_HTML |
+                         CL_SCAN_PARSE_PE |
+                         CL_SCAN_PARSE_ONENOTE |
+                         CL_SCAN_PARSE_IMAGE |
+                         CL_SCAN_PARSE_IMAGE_FUZZY_HASH;
+
+    scan_options.heuristic = CL_SCAN_HEURISTIC_BROKEN |
+                             CL_SCAN_HEURISTIC_EXCEEDS_MAX |
+                             CL_SCAN_HEURISTIC_PHISHING_SSL_MISMATCH |
+                             CL_SCAN_HEURISTIC_PHISHING_CLOAK |
+                             CL_SCAN_HEURISTIC_MACROS |
+                             CL_SCAN_HEURISTIC_ENCRYPTED_ARCHIVE |
+                             CL_SCAN_HEURISTIC_ENCRYPTED_DOC |
+                             CL_SCAN_HEURISTIC_PARTITION_INTXN |
+                             CL_SCAN_HEURISTIC_STRUCTURED |
+                             CL_SCAN_HEURISTIC_STRUCTURED_SSN_NORMAL |
+                             CL_SCAN_HEURISTIC_STRUCTURED_SSN_STRIPPED |
+                             CL_SCAN_HEURISTIC_STRUCTURED_CC |
+                             CL_SCAN_HEURISTIC_BROKEN_MEDIA;
+
+    scan_options.mail = CL_SCAN_MAIL_PARTIAL_MESSAGE;
+
+    scan_options.dev = CL_SCAN_DEV_COLLECT_SHA |
+                       CL_SCAN_DEV_COLLECT_PERFORMANCE_INFO;
+
+    // Fuzzing loop
+    while (__AFL_LOOP(1000)) {
+        ret = cl_scanfile(argv[1], &amp;virusName, &amp;scanned, engine, &amp;scan_options);            
+    }
+
+    // Free the engine
+    cl_engine_free(engine);
+    return 0;
+}
+</code></pre></div>
+<p>Persistent Mode here but its still doing file IO. let&#39;s optimize it so that it uses AFL++ persistent and shared memory mode and avoid file IO and improve the performance.</p>
+<p>Optimized Harness:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">#define _GNU_SOURCE
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;unistd.h&gt;
+#include &lt;string.h&gt;
+#include &lt;clamav.h&gt;
+#include &lt;fcntl.h&gt;
+#include &lt;sys/mman.h&gt;
+
+int main(int argc, char *argv[]) {
+    int ret;
+    struct cl_engine *engine;
+    const char *virusName = NULL;
+    unsigned long int scanned = 0;
+
+    // Initialize ClamAV
+    if ((ret = cl_init(CL_INIT_DEFAULT)) != CL_SUCCESS) {
+        fprintf(stderr, &#34;cl_init() error: %s\n&#34;, cl_strerror(ret));
+        return 1;
+    }
+
+    // Create a new ClamAV engine
+    if (!(engine = cl_engine_new())) {
+        fprintf(stderr, &#34;cl_engine_new() error\n&#34;);
+        return 1;
+    }
+
+    // Load signature database
+    /*
+    if ((ret = cl_load(cl_retdbdir(), engine, NULL, CL_DB_STDOPT)) != CL_SUCCESS) {
+        fprintf(stderr, &#34;cl_load() error: %s\n&#34;, cl_strerror(ret));
+        cl_engine_free(engine);
+        return 1;
+    }
+    */
+    // Compile the engine
+    if ((ret = cl_engine_compile(engine)) != CL_SUCCESS) {
+        fprintf(stderr, &#34;cl_engine_compile() error: %s\n&#34;, cl_strerror(ret));
+        cl_engine_free(engine);
+        return 1;
+    }
+
+    // Define and initialize the scanning options structure
+    struct cl_scan_options scan_options;
+    memset(&amp;scan_options, 0, sizeof(scan_options));
+
+    scan_options.general = CL_SCAN_GENERAL_ALLMATCHES |
+                           CL_SCAN_GENERAL_COLLECT_METADATA |
+                           CL_SCAN_GENERAL_HEURISTICS |
+                           CL_SCAN_GENERAL_HEURISTIC_PRECEDENCE |
+                           CL_SCAN_GENERAL_UNPRIVILEGED;
+
+    scan_options.parse = CL_SCAN_PARSE_ARCHIVE |
+                         CL_SCAN_PARSE_ELF |
+                         CL_SCAN_PARSE_PDF |
+                         CL_SCAN_PARSE_SWF |
+                         CL_SCAN_PARSE_HWP3 |
+                         CL_SCAN_PARSE_XMLDOCS |
+                         CL_SCAN_PARSE_MAIL |
+                         CL_SCAN_PARSE_OLE2 |
+                         CL_SCAN_PARSE_HTML |
+                         CL_SCAN_PARSE_PE |
+                         CL_SCAN_PARSE_ONENOTE |
+                         CL_SCAN_PARSE_IMAGE |
+                         CL_SCAN_PARSE_IMAGE_FUZZY_HASH;
+
+    scan_options.heuristic = CL_SCAN_HEURISTIC_BROKEN |
+                             CL_SCAN_HEURISTIC_EXCEEDS_MAX |
+                             CL_SCAN_HEURISTIC_PHISHING_SSL_MISMATCH |
+                             CL_SCAN_HEURISTIC_PHISHING_CLOAK |
+                             CL_SCAN_HEURISTIC_MACROS |
+                             CL_SCAN_HEURISTIC_ENCRYPTED_ARCHIVE |
+                             CL_SCAN_HEURISTIC_ENCRYPTED_DOC |
+                             CL_SCAN_HEURISTIC_PARTITION_INTXN |
+                             CL_SCAN_HEURISTIC_STRUCTURED |
+                             CL_SCAN_HEURISTIC_STRUCTURED_SSN_NORMAL |
+                             CL_SCAN_HEURISTIC_STRUCTURED_SSN_STRIPPED |
+                             CL_SCAN_HEURISTIC_STRUCTURED_CC |
+                             CL_SCAN_HEURISTIC_BROKEN_MEDIA;
+
+    scan_options.mail = CL_SCAN_MAIL_PARTIAL_MESSAGE;
+
+    scan_options.dev = CL_SCAN_DEV_COLLECT_SHA |
+                       CL_SCAN_DEV_COLLECT_PERFORMANCE_INFO;
+
+    // Initialize AFL shared memory
+    __AFL_FUZZ_INIT();
+
+    // Fuzzing loop
+    while (__AFL_LOOP(1000)) {
+        // Get AFL shared memory buffer and size
+        unsigned char *afl_data_buff = __AFL_FUZZ_TESTCASE_BUF;
+        size_t afl_data_size = __AFL_FUZZ_TESTCASE_LEN;
+
+        // Create an in-memory file descriptor
+        int memfd = memfd_create(&#34;fuzz&#34;, 0);
+        if (memfd == -1) {
+            perror(&#34;memfd_create&#34;);
+            return 1;
+        }
+
+        // Write the data to the in-memory file
+        if (write(memfd, afl_data_buff, afl_data_size) != afl_data_size) {
+            perror(&#34;write&#34;);
+            close(memfd);
+            return 1;
+        }
+
+        // Rewind the file descriptor
+        if (lseek(memfd, 0, SEEK_SET) == -1) {
+            perror(&#34;lseek&#34;);
+            close(memfd);
+            return 1;
+        }
+
+        // Perform the scan on the in-memory file
+         ret = cl_scandesc(memfd, &#34;fuzz&#34;, &amp;virusName, &amp;scanned, engine, &amp;scan_options);        
+
+        // Close the in-memory file descriptor
+        close(memfd);
+    }
+
+    // Free the engine
+    cl_engine_free(engine);
+    return 0;
+}
+</code></pre></div>
+<p>Memory Fuzzing, writing it to a file which is present in memory and then calling scandesc function which will scan file in the memory.</p>
+<h3 id="section-73-heading-5">Compile Harness</h3>
+<p>Save this file as fuzz_harness.c and then compile it as below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-clang-fast -fsanitize=address,undefined fuzz_harness.c -o fuzz_harness -ldl -lm -lpthread -lcrypto -lssl -lz -I/usr/local/include/ -L/usr/local/lib -Ibuild/usr/local/include -Lbuild/usr/local/lib -L./build/usr/local/lib -lclamav ./build/libclammspack/libclammspack.so.0
+</code></pre></div>
+<h3 id="section-73-heading-6">Corpus</h3>
+<p>You can search internet for clamav fuzz corpus.</p>
+<h3 id="section-73-heading-7">Fuzzing</h3>
+<p>Now we can fuzz it with following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">AFL_IGNORE_PROBLEMS=1 AFL_PRELOAD=./build/usr/local/lib/libclamav.so LD_LIBRARY_PATH=build/usr/local/lib/ afl-fuzz -M master -i clamav-fuzz-corpus  -o out -m none -- ./fuzz_harness
+</code></pre></div>
+<p>Results. This is a ideal target for fuzzing as it&#39;s used in most of the gateway antivirus and other software.</p>
+
+
+      </div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://aflplus.plus/docs/fuzzing_in_depth/" target="_blank" rel="noopener noreferrer">AFL++ building real targets</a></li><li><a href="https://google.github.io/oss-fuzz/advanced-topics/reproducing/" target="_blank" rel="noopener noreferrer">OSS-Fuzz reproduction</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>There is no single build-and-fuzz command that fits every project. The common method is to locate the parsing boundary, understand the dependency chain, and verify that the intended implementation is actually being exercised.</p></section><label class="complete"><input type="checkbox" data-module="6"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-06.html"><small>Previous chapter</small><span>Making sense of a crash</span></a><a href="lesson-08.html"><small>Next chapter</small><span>Other engines, languages &amp; continuous fuzzing</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

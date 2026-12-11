@@ -1,0 +1,297 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Putting an AFL++ campaign together · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">CORE PRACTICE</span><p class="lesson-number">CHAPTER 03 / 10</p><details class="chapter-toc" open><summary>In this chapter · 4 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-24" class="toc-exercise">Worked example 3</a><a href="#section-25">Example 3 walkthrough</a><a href="#section-26">Code Coverage Analysis</a><a href="#section-27">Understanding multiple build systems</a><a href="#worked-notes-3">Additional worked explanations</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">AFL++ workflow</div><h1>Putting an AFL++ campaign together</h1><p class="reader-lede">This chapter brings together the steps behind an AFL++ run: building the target, selecting seeds, inspecting output, and checking which code was reached. The build-system examples explain why instrumenting a real project needs more care than compiling a single file.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>The relationship between the target command, seeds and campaign output</li><li>Corpus minimization, testcase reduction and source coverage</li><li>How compiler choices pass through Autotools, CMake and Meson</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-24"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 3: An AFL++ campaign from build to output</h2>
+        <p><strong>What this example demonstrates: Learn how to compile and fuzz a vulnerable program with AFL++</strong></p>
+
+<h3 id="section-24-heading-1">Fuzzing the Vulnerable C Program</h3>
+<p>Navigate to the exercises directory:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises
+# (Or if outside VM: git clone https://github.com/hardik05/Damn_Vulnerable_C_Program.git)
+</code></pre></div>
+<p>Compile with <code>afl-cc</code> (with AddressSanitizer and UndefinedBehaviorSanitizer enabled):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cc -fsanitize=address,undefined -ggdb -O0 imgRead.c -o imgRead_afl_cc
+</code></pre></div>
+<p>Generate an initial seed corpus:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir in
+echo &#34;IMG&#34; &gt; in/1.img
+</code></pre></div>
+<p>Execute the fuzzer:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -- ./imgRead_afl_cc @@
+</code></pre></div>
+<p>If you encounter a system configuration error regarding core dump handling: <img src="img/2c5c758cca8fc359.png" alt="afl core error" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: afl core error" width="1173" height="538"> Resolve this by executing:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo -i
+echo core | sudo tee /proc/sys/kernel/core_pattern
+</code></pre></div>
+<p>You should see a screen like below: <img src="img/e76efc49d645884b.gif" alt="afl run" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: afl run" width="713" height="467"></p>
+<p>It has multiple status messages. You can read more about them here: <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/afl-fuzz_approach.md" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/afl-fuzz_approach.md</a></p>
+<p>The output directory will contain multiple subdirectories like <code>crashes/</code>, <code>hangs/</code>, <code>queue/</code>, etc.</p>
+<h4 id="section-24-heading-2">Monitoring Status</h4>
+<p>To get a summary of active fuzzing campaigns across instances, use <code>afl-whatsup</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-whatsup &lt;afl out dir&gt;
+</code></pre></div>
+<p>It will give stats like following: <img src="img/5dc7f5ffc8d4fa9f.png" alt="afl-whatsup" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: afl-whatsup" width="756" height="623"></p>
+<h4 id="section-24-heading-3">Automation</h4>
+<ul>
+<li>Examine the <code>fuzzer_stats</code> file inside the <code>out/</code> directory.</li>
+<li>It is a plain text key-value file recording campaign metrics: execution speed, paths discovered, crashes, hangs, and timestamps.</li>
+<li>You can parse this file to automate notifications (Slack, Discord, Email, or Webhooks).</li>
+</ul>
+
+
+      </section><section class="course-section solution-section" id="section-25"><div class="section-meta">WALKTHROUGH</div><h2>Example 3 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <p>Successfully running AFL++ results in the status screen showing &#34;cycles done&#34; and &#34;total paths&#34; increasing. The <code>out/</code> directory will contain folders for <code>crashes/</code>, <code>hangs/</code>, and the <code>queue/</code>. Monitoring <code>fuzzer_stats</code> allows for automation via scripts.</p>
+<p><strong>Reference Implementation:</strong> For automated crash notifications (Slack, Telegram, or Email), refer to this open-source utility: <a href="https://github.com/hardik05/python/tree/master/AFL_Notifier" target="_blank" rel="noopener noreferrer">AFL_Notifier on GitHub</a></p>
+<h4 id="section-25-heading-1">Generating Reports</h4>
+<p>Generate an HTML report with visualization graphs tracking paths, corpus size, and execution speed over time:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-plot &lt;out dir&gt; &lt;plot out dir&gt;
+</code></pre></div>
+<aside class="source-note"><p> In case of parallel fuzzing, point <code>afl-plot</code> to an individual instance directory (e.g., <code>out/default</code> or <code>out/slave1</code>). </p>
+</aside>
+<p>This generates an <code>index.html</code> report with interactive visualization graphs. Open it in your web browser:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">firefox index.html
+</code></pre></div>
+<p>Output: <img src="img/a6b09ecda57f578e.png" alt="aflplot" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: aflplot" width="1061" height="735"></p>
+<aside class="source-note"><p> An example of mutation choices: Inspect the <code>out/</code> directory. What specific data do the <code>crashes/</code>, <code>hangs/</code>, and <code>queue/</code> directories contain? </p>
+</aside>
+
+
+      </div></details></section><section class="course-section" id="section-26"><div class="section-meta">EXPLANATION</div><h2>Code Coverage Analysis</h2>
+        <h3 id="section-26-heading-1">What it is?</h3>
+<p>Measures code coverage for the provided input. Prior to fuzzing, we need to collect corpus and check what all code paths are covered by corpus. This will help us in identifying the code paths which are not covered by our corpus. If required, we can spend more time in finding related corpus. For example while fuzzing EMF file, if you want to fuzz a specific records but you don&#39;t have that corpus, it will take significant amount of time for fuzzer to generate relevant corpus, but instead if we can find some related corpus, it will be helpful.</p>
+<p>Using afl-cov for this. This is collection of scripts which can be used with multiple build systems to generate code coverage compatible builds. in the background it uses lcov, gcov etc and provides an abstraction layer.</p>
+<h3 id="section-26-heading-2">Installing lcov and afl-cov</h3>
+<aside class="source-note"><p><strong>Pre-installed in Workshop Lab:<br></strong> Both <code>lcov</code> and the complete <code>afl-cov</code> suite (including <code>afl-cov.sh</code>, <code>afl-cov-build.sh</code>, <code>gcov</code>, and <code>genhtml</code>) are already pre-installed in <code>/usr/local/bin/</code> inside the workshop VM. </p>
+</aside>
+<p>For manual installation on a fresh Ubuntu system:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt update &amp;&amp; sudo apt install -y lcov
+git clone https://github.com/vanhauser-thc/afl-cov.git
+cd afl-cov
+sudo make install
+</code></pre></div>
+<p>This installs <strong>afl-cov</strong>, <strong>afl-cov.sh</strong>, <strong>afl-cov-build.sh</strong>, and <strong>afl-stat.sh</strong> to <strong>/usr/local/bin/</strong>.</p>
+<h3 id="section-26-heading-3">Preparing the Coverage Build Directory</h3>
+<p>Navigate to the dedicated coverage directory in <code>~/fuzzing_training/excercises/</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/coveragetest
+</code></pre></div>
+<aside class="source-note"><p><strong>Best Practice: Separate Fuzzing and Coverage Builds<br></strong> Always keep your fuzzing build and code coverage build in separate directories. Fuzzing builds are compiled with AFL++ instrumentation (<code>afl-clang-fast</code>), whereas code coverage builds must be compiled with standard GCC/Clang using <code>--coverage</code> (<code>-fprofile-arcs -ftest-coverage</code>). </p>
+</aside>
+<h3 id="section-26-heading-4">Creating Corpus Testcases</h3>
+<p><strong>afl-cov</strong> expects input corpus files to reside inside a <strong>queue/</strong> subdirectory, following AFL naming conventions (<strong>id:000000...</strong>). Let&#39;s create a test corpus directory with sample seeds:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir -p in/queue
+echo &#34;IMG&#34; &gt; in/queue/id:012345
+echo &#34;Hello&#34; &gt; in/queue/id:011111
+echo &#34;IMG12341234aaaabbbbccccddddeeeeffffgggghhhh&#34; &gt; in/queue/id:022222
+</code></pre></div>
+<p>If you have arbitrary seed files, you can rename them automatically to AFL convention using Python:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="python" class="language-python"># rename.py
+from pathlib import Path
+
+for i, path in enumerate(Path().iterdir()):
+    if path.is_file() and not path.name.startswith(&#34;id:&#34;):
+        path.rename(f&#34;id:{i:06}&#34;)
+</code></pre></div>
+<h3 id="section-26-heading-5">Compiling with Code Coverage Instrumentation</h3>
+<p>To collect line and function execution statistics, compile <strong>imgRead.c</strong> with coverage instrumentation enabled. You can use either method:</p>
+<p><strong>Method A: Direct GCC Compilation (Quickest)</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gcc --coverage -g imgRead.c -o imgRead
+</code></pre></div>
+<p><strong>Method B: Using afl-cov-build.sh</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">/usr/local/bin/afl-cov-build.sh ./configure
+make clean
+make
+</code></pre></div>
+<p>Both methods produce the <strong>imgRead</strong> executable along with the <strong>.gcno</strong> compiler coverage notes file.</p>
+<h3 id="section-26-heading-6">Generating Coverage Data &amp; Web Reports</h3>
+<p>Execute <strong>afl-cov.sh</strong> pointing to your input corpus directory and the target execution command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">/usr/local/bin/afl-cov.sh in &#34;./imgRead @@&#34;
+</code></pre></div>
+<p><em>(Alternatively, calling </em></p>
+<p><strong><em>afl-cov</em></strong></p>
+<p><em> directly):</em></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cov -d in --cover-corpus --coverage-cmd &#34;./imgRead @@&#34; --code-dir . --overwrite
+</code></pre></div>
+<p>You will see the testcases imported and executed:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">*** Imported 3 new test cases from: in/queue
+    [+] AFL test case: id:011111 (0 / 3), cycle: 0
+    [+] AFL test case: id:012345 (1 / 3), cycle: 0
+    [+] AFL test case: id:022222 (2 / 3), cycle: 0
+        lines......: 22.2% (10 of 45 lines)
+        functions..: 66.7% (2 of 3 functions)
+    [+] Final lcov web report: in/cov/web/index.html
+</code></pre></div>
+<h3 id="section-26-heading-7">Viewing the Interactive Coverage HTML Report</h3>
+<p><strong>afl-cov</strong> generates an interactive HTML report at <strong>in/cov/web/index.html</strong>.</p>
+<p>Open the report directly inside your VM&#39;s web browser:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">xdg-open in/cov/web/index.html
+</code></pre></div>
+<p><em>(Alternatively, if accessing your VM remotely over SSH, serve the report via Python&#39;s built-in webserver: </em></p>
+<p><em><code>python3 -m http.server 8080 --directory in/cov/web</code></em></p>
+<p><em> and open </em></p>
+<p><em><code>http://&lt;VM_IP&gt;:8080</code></em></p>
+<p><em> in your host browser)</em>.</p>
+<p>In the web report:</p>
+<ul>
+<li><strong>Red lines:</strong> Code paths <strong>not</strong> reached by any input in the corpus.</li>
+<li><strong>Light blue lines:</strong> Code paths successfully exercised and covered by the corpus.</li>
+</ul>
+<h3 id="section-26-heading-8">An example of mutation choices</h3>
+<p>Notice that the following code path was <strong>not</strong> reached inside the <code>while</code> loop (indicated by 0 execution count / red lines in the coverage report). Determine the cause:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">	while (fread(&amp;img, sizeof(img), 1, fp) &gt; 0)
+	{
+		printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+		printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;, img.header, img.width, img.height, img.data);
+
+		// integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+		// do not assume portable signed wraparound
+		// will cause very large/small memory allocation.
+		int size1 = img.width + img.height;
+		char* buff1 = (char*)malloc(size1);
+
+		// heap buffer overflow
+		memcpy(buff1, img.data, sizeof(img.data));
+		free(buff1);
+
+		// double free   
+		if (size1 / 2 == 0) {
+			free(buff1);
+		} else {
+			// use after free
+			if (size1 / 3 == 0) {
+				buff1[0] = &#39;a&#39;;
+			}
+		}
+
+		// integer underflow 0-1=-1
+		// negative so will cause very large memory allocation
+		int size2 = img.width - img.height + 100;
+		// printf(&#34;Size1:%d&#34;, size1);
+		char* buff2 = (char*)malloc(size2);
+
+		// heap buffer overflow
+		memcpy(buff2, img.data, sizeof(img.data));
+
+		// divide by zero
+		int size3 = img.width / img.height;
+		// printf(&#34;Size2:%d&#34;, size3);
+
+		char buff3[10];
+		char* buff4 = (char*)malloc(size3);
+		memcpy(buff4, img.data, sizeof(img.data));
+
+		// OOBR read bytes past stack/heap buffer
+		char OOBR = buff3[size3];
+		char OOBR_heap = buff4[size3];
+
+		// OOBW write bytes past stack/heap buffer
+		buff3[size3] = &#39;c&#39;;
+		buff4[size3] = &#39;c&#39;;
+
+		if (size3 &gt; 10) {
+			// memory leak here
+			buff4 = 0;
+		} else {
+			free(buff4);
+		}
+
+		int size4 = img.width * img.height;
+		if (size4 / 2 == 0) {
+			// stack exhaustion here
+			stack_operation();
+		} else {
+			// heap exhaustion here
+			char *buff5;
+			do {
+				buff5 = (char*)malloc(size4);
+			} while (buff5);
+		}
+		free(buff2);
+	}
+	fclose(fp);
+	return 0;
+</code></pre></div>
+<p>Observe that testcase <strong>in/queue/id:022222</strong> should have reached inside the <code>while</code> loop. Can you debug the <code>imgRead</code> executable with this input and determine the reason?</p>
+<h3 id="section-26-heading-9">Solution</h3>
+<p>This input caused a crash, preventing coverage data collection. You may face such issues while fuzzing real-world programs. In this case, we need to slightly modify this input or find another input so that it does not crash the program. You can see that this input can cover most of the lines inside the while loop, thus increasing code coverage significantly.</p>
+<p>Modify the test input as follows:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">echo &#34;IMG\r\n00000001000000200000010000002000000100000020000000000&#34; &gt; in/queue/id:033333
+</code></pre></div>
+<p>This file is present inside the <code>coveragetest/in/</code> directory.</p>
+<p>Re-evaluating code coverage with this updated input reveals the newly reached branches: <img src="img/392febf31b2327f7.png" alt="updated code coverage" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: updated code coverage" width="892" height="606"></p>
+<aside class="source-note"><p> Measuring code coverage is crucial before starting fuzzing campaigns. It can save significant time and hardware resources. You can also combine seed corpus analysis with dictionaries and CMPLog to bypass hard comparison barriers. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-27"><div class="section-meta">EXPLANATION</div><h2>Understanding multiple build systems</h2>
+        <h3 id="section-27-heading-1">What are they?</h3>
+<p>To this point, we have fuzzed a simple program. But real-world open-source software consists of hundreds or thousands of source files managed by build systems such as <strong>Make</strong>, <strong>CMake</strong>, <strong>Autotools (configure)</strong>, and <strong>Meson</strong>.</p>
+<p>Compilation Requirements:</p>
+<ul>
+<li><code>CC</code>: Environment variable specifying the C compiler.</li>
+<li><code>CXX</code>: Environment variable specifying the C++ compiler.</li>
+<li><code>CFLAGS</code>: Compiler flags passed to the C compiler (e.g., <code>-fsanitize=address</code> or <code>-ggdb -O0</code>).</li>
+<li><code>CXXFLAGS</code>: Compiler flags passed to the C++ compiler.</li>
+</ul>
+<h3 id="section-27-heading-2">Configure (Autotools)</h3>
+<p>If the software uses <code>./configure</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CC=afl-cc CXX=afl-c++ CFLAGS=&#34;-fsanitize=address,undefined&#34; CXXFLAGS=&#34;-fsanitize=address,undefined&#34; ./configure --disable-shared
+</code></pre></div>
+<h3 id="section-27-heading-3">CMake Build System</h3>
+<p>If the software uses <strong>CMake</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cmake -DCMAKE_C_COMPILER=afl-cc -DCMAKE_CXX_COMPILER=afl-c++ ..
+</code></pre></div>
+<h3 id="section-27-heading-4">Meson Build System</h3>
+<p>If the software uses <strong>Meson</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CC=afl-cc CXX=afl-c++ meson setup build
+</code></pre></div>
+<h3 id="section-27-heading-5">Compilation Tips</h3>
+<ol type="1">
+<li><strong>Create Static Builds</strong>: When configuring build systems, disable dynamic linking to simplify fuzzing execution (e.g., <code>./configure --disable-shared</code> or <code>cmake -DBUILD_SHARED_LIBS=off</code>).</li>
+<li><strong>Enable Sanitizers</strong>: Create multiple instrumented builds with distinct sanitizers (ASan, UBSan, MSan) and execute them in parallel.</li>
+<li><strong>Parallelize Compilation</strong>: For large codebases, maximize build throughput by utilizing all logical cores (e.g., <code>make -j$(nproc)</code>).</li>
+<li><strong>Avoid System-Wide Installation</strong>: Always isolate test targets using local installation prefixes (e.g., <code>./configure --prefix=$(pwd)/build</code>). This prevents polluting host system libraries and allows side-by-side benchmarking of multiple configurations.</li>
+</ol>
+<h3 id="section-27-heading-6">AFL Compilation Flags</h3>
+<p>AFL++ supports environment variables to toggle sanitizers and hardening flags during compilation:</p>
+<ul>
+<li><code>AFL_HARDEN=1</code>: Adds code hardening options (<code>-D_FORTIFY_SOURCE=2</code> and <code>-fstack-protector-all</code>).</li>
+<li><code>AFL_USE_ASAN=1</code>: Compiles with AddressSanitizer.</li>
+<li><code>AFL_USE_MSAN=1</code>: Compiles with MemorySanitizer.</li>
+<li><code>AFL_USE_UBSAN=1</code>: Compiles with UndefinedBehaviorSanitizer.</li>
+<li><code>AFL_DONT_OPTIMIZE=1</code>: Disables compiler optimization passes to retain unoptimized debug AST structures.</li>
+</ul>
+<aside class="source-note"><p> An example of mutation choices: Experiment with AFL++ compiler flags (e.g., <code>AFL_USE_ASAN=1 afl-cc ...</code>) and compile <code>Damn_Vulnerable_C_Program</code>. </p>
+</aside>
+
+
+      </section><section class="course-section" id="worked-notes-3"><div class="section-meta">ADDITIONAL ENGINEERING EXPLANATIONS</div><h2>Worked notes and a reusable practice target</h2><p>These additional notes explain the reasoning and reproducibility checks behind the examples. Commands referring to <code>lab/record_parser.c</code> use the independent FZ lab below, rather than the workshop target programs.</p><a class="button" href="independent-fz-lab.zip" download>Download independent FZ lab</a><details class="supplement"><summary>Read the additional worked explanations</summary><div class="supplement-body"><section class="course-section"><h3>Define a campaign before launching it</h3><p>A campaign is a documented combination of target revision, harness, instrumentation, oracle, corpus and resource budget. Changing one of those can create a different experiment. Start by writing what you expect the target to parse, what a valid seed looks like, which failures will be saved, and when you will stop to review the result.</p><p>For the independent lab, the target consumes one file path. Its file adapter reads the bytes and passes a buffer and size to parse_record. This separates filesystem handling from the parsing logic and lets later chapters reuse the same parser with a libFuzzer callback or a persistent adapter. The intentionally faulty build skips one length check; the default build includes it.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>mkdir -p build corpus findings reports
+python3 lab/make_seeds.py corpus
+AFL_USE_ASAN=1 afl-clang-fast -g -O1 -DTRAINING_BUG \
+  lab/record_parser.c lab/file_target.c -o build/fz_afl
+./build/fz_afl corpus/valid
+# Five-minute wall-clock budget, with file-path substitution.
+afl-fuzz -V 300 -i corpus -o findings/first -- ./build/fz_afl @@</code></pre></div><p>The @@ token is replaced by the engine with the current testcase filename. Do not use it with a callback that consumes a shared-memory buffer unless the adapter actually expects a file. The input-delivery mechanism is part of the target interface, not merely a convenient argument convention.</p></section><section class="course-section"><h3>Validate the first run and preserve its artifacts</h3><p>A successful launch is only the first checkpoint. Confirm that seeds are accepted as intended, feedback is nonempty, and the campaign is not dominated by timeouts or immediate rejections. Open a few queue files with a byte-oriented viewer. Their contents should make sense relative to the parser boundary, even if they are malformed.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code># Inspect a seed without interpreting it as text.
+xxd corpus/valid
+# AFL++ supports a direct coverage-map inspection tool.
+afl-showmap -o reports/valid.map -- ./build/fz_afl corpus/valid
+# Inspect the campaign&#x27;s actual directory layout.
+find findings/first -maxdepth 3 -type f -name fuzzer_stats</code></pre></div><p>AFL++ commonly uses per-instance directories such as default under the output directory. Do not hardcode a crash filename copied from someone else’s run. List the artifacts that your run produced, select one exact path, and quote it when passing it to the reproducer. Filenames can contain punctuation that shells interpret.</p><p>Preserve the original testcase and a copy of the relevant statistics before minimizing or rebuilding. A minimized input is a derived artifact. It must not replace the only original input, because a minimizer can preserve the wrong failure signature or expose a different error.</p></section><section class="course-section"><h3>Construct a useful initial corpus</h3><p>Begin with small inputs that cover meaningful format variations. For FZ, include zero-length payload, one-byte payload, the largest supported payload you can represent, and a truncated header kept separately for boundary regression. For a real decoder, choose distinct compression methods, color modes, record types, and optional features rather than many visually different files that follow the same parsing path.</p><p>A large corpus can consume substantial startup time and make mutations expensive. The goal is behavioral diversity per byte and per execution. Record where samples came from, which features they represent, and whether they are allowed to be shared. A production file containing personal or customer data is not a suitable public seed merely because the parser accepts it.</p><div class="table-scroll"><table><thead><tr><th>Seed class</th><th>Purpose</th><th>Keep in campaign corpus?</th></tr></thead><tbody><tr><td>Minimal valid file</td><td>Reaches the parser cheaply</td><td>Usually yes</td></tr><tr><td>Feature-specific valid file</td><td>Opens a distinct branch</td><td>Yes if coverage-useful</td></tr><tr><td>Malformed noncrashing file</td><td>Exercises error handling</td><td>Often useful</td></tr><tr><td>Known crashing input</td><td>Regression for a fixed bug</td><td>Keep separately during initial setup</td></tr></tbody></table></div><p>Corpus minimization and testcase minimization answer different questions. The former selects a smaller set of files preserving observed behavior across the collection. The latter reduces one file while preserving a chosen behavior or failure. Mixing the two can lead you to discard useful feature examples or mistake a small corpus for proof of complete coverage.</p></section><section class="course-section"><h3>Minimize with a clear preservation criterion</h3><p>Use afl-cmin to derive a corpus relative to a specific instrumented target. Re-run it after meaningful harness or instrumentation changes, because “equivalent coverage” is relative to the build being measured. Keep the unminimized corpus for comparison and provenance.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>afl-cmin -i corpus -o corpus-min -- ./build/fz_afl @@
+# For one selected crashing file, substitute an exact local path.
+afl-tmin -i findings/selected-crash -o reports/crash-min \
+  -- ./build/fz_afl @@</code></pre></div><p>The second command is a template: findings/selected-crash must be an actual copied artifact from your campaign. After minimization, reproduce both original and reduced inputs with the same sanitizer build. Compare the first failing operation and stack, not just the fact that both runs exit abnormally.</p><p>For some bugs, a generic “still crashes” criterion is too weak. A file may originally reach a deep use-after-free but reduce to an earlier null dereference. In that case use a failure-specific predicate or the engine’s appropriate minimization support, and document the signature you intended to preserve. Smaller is useful only when the reduced testcase still explains the same defect.</p></section><section class="course-section"><h3>Measure source coverage independently</h3><p>The fuzzer’s feedback is optimized for exploration. Source coverage is useful for human review: which parser functions, branches or error paths are never reached? Build a separate coverage binary rather than trying to compare raw feedback counts across compiler configurations.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>clang -g -O1 -fprofile-instr-generate -fcoverage-mapping \
+  lab/record_parser.c lab/file_target.c -o build/fz_cov
+LLVM_PROFILE_FILE=reports/valid.profraw ./build/fz_cov corpus/valid
+llvm-profdata merge -sparse reports/valid.profraw -o reports/valid.profdata
+llvm-cov show build/fz_cov -instr-profile=reports/valid.profdata \
+  lab/record_parser.c</code></pre></div><p>These commands use Clang’s coverage tools, which must be available in the environment. Keep compiler, llvm-profdata and llvm-cov compatible. For multiple inputs, give each run a distinct profile path, then merge the profile files. Reusing one path without understanding the runtime’s merge behavior can lose data.</p><p>Interpret uncovered code in context. A branch may be unreachable under the chosen public API, excluded by configuration, or blocked because the harness never constructs a required object. Identify important gaps first; raising a percentage by exercising unimportant startup code can distract from an untouched decoder or authorization check.</p></section><section class="course-section"><h3>Autotools and compiler propagation</h3><p>A real project may compile utilities, libraries and bundled dependencies in separate stages. Set the compiler before configuration, choose a private installation prefix, and inspect verbose compile commands. Avoid installing experimental instrumented libraries over the host’s ordinary system libraries.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code># Template: run in the source tree of a compatible Autotools project.
+CC=afl-clang-fast CXX=afl-clang-fast++ \
+  CFLAGS=&#x27;-g -O1&#x27; CXXFLAGS=&#x27;-g -O1&#x27; \
+  ./configure --prefix=&quot;$PWD/local-afl&quot; --disable-shared
+make -j2
+make install</code></pre></div><p>The configure options are project-specific; verify them with ./configure --help. If a project supports static libraries, linking the harness to a local instrumented archive can make dependency selection easier to audit. Static linking here means the library under test, not necessarily every operating-system component.</p><p>After changing compiler or sanitizer settings, use a fresh build directory where possible. Reusing object files from a previous configuration can produce a mixed binary that links successfully but lacks the instrumentation you intended. Save the configuration log and final link command with the campaign record.</p></section><section class="course-section"><h3>CMake, Meson and transitive dependencies</h3><p>CMake caches compiler choices. Set them at the initial configuration of a new build directory; changing CC later may not change an existing cache. Inspect the resulting executable’s dependencies and make sure its include paths and library paths refer to the intended build.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code># CMake template; project options still need review.
+cmake -S . -B build-afl \
+  -DCMAKE_C_COMPILER=afl-clang-fast \
+  -DCMAKE_CXX_COMPILER=afl-clang-fast++ \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-afl --parallel 2
+
+# Meson template, configured in a separate new build directory.
+CC=afl-clang-fast CXX=afl-clang-fast++ meson setup build-meson-afl
+meson compile -C build-meson-afl</code></pre></div><p>Dependencies can silently fall back to a system installation if a discovery step cannot find the local one. Check the configuration summary, archive paths and final link line. When fuzzing a wrapper around libtiff, for example, reaching the wrapper is not enough; the decoder implementation needs the intended instrumentation too.</p><p>With LTO instrumentation, the archiver and linker integration may need matching LLVM tools. Use the AFL++ LTO documentation rather than adding random linker flags until the build passes. Build success, parser reachability and instrumentation coverage are three separate checks.</p></section><section class="course-section"><h3>Campaign troubleshooting and review</h3><div class="table-scroll"><table><thead><tr><th>Symptom</th><th>Likely questions</th><th>Next check</th></tr></thead><tbody><tr><td>No feedback</td><td>Was the intended code instrumented?</td><td>Build log and afl-showmap</td></tr><tr><td>All seeds rejected</td><td>Does the harness expect this representation?</td><td>Run one known-good seed directly</td></tr><tr><td>Many timeouts</td><td>Startup cost, infinite loop, or large input?</td><td>Bounded manual reproduction</td></tr><tr><td>Different behavior after rebuild</td><td>Mixed objects or dependency selection?</td><td>Fresh build and link audit</td></tr><tr><td>Fast execution, no depth</td><td>Early format gate or wrong API?</td><td>Inspect reached functions</td></tr></tbody></table></div><p>Do not respond to every problem by increasing a timeout, disabling a check, or adding more workers. Each of those can conceal a setup error. Make a hypothesis, perform a small discriminating test, and record the observation. A target that spends seconds loading a signature database needs a different harness architecture from a parser stuck in a loop on malformed input.</p></section></div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://aflplus.plus/docs/fuzzing_in_depth/" target="_blank" rel="noopener noreferrer">AFL++ campaign workflow</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>A running status screen is only the beginning. The result becomes meaningful when the build, input representation, reached code and saved artifacts can all be explained and reproduced.</p></section><label class="complete"><input type="checkbox" data-module="2"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-02.html"><small>Previous chapter</small><span>How mutation &amp; coverage guide a fuzzer</span></a><a href="lesson-04.html"><small>Next chapter</small><span>What makes a good fuzzing harness</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

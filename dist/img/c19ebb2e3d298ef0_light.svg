@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="100%" height="100%">
+  <defs>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#0284c7"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 2 L 8 5 L 0 8 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <style>
+    .f-sans { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; }
+    .f-mono { font-family: 'JetBrains Mono', SFMono-Regular, Consolas, ui-monospace, monospace; }
+    .card-h { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 15px; font-weight: 800; }
+    .meta-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .cpr-txt { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 12px; font-weight: 600; fill: #64748b; letter-spacing: 0.04em; }
+    .t-title { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; fill: #0f172a; }
+    .t-sub { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 13.5px; fill: #64748b; }
+    .t-body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif; font-size: 14px; fill: #334155; }
+  </style>
+
+  <rect width="1000" height="505" fill="#f8fafc" rx="10"/>
+  <rect width="1000" height="505" fill="none" stroke="#cbd5e1" stroke-width="1.5" rx="10"/>
+
+  <!-- Header Section without AI badge pill -->
+  <g transform="translate(36, 26)">
+    <text x="0" y="20" class="t-title">Out-of-Bounds Write (OOB Write) &amp; Memory Corruption</text>
+    <text x="0" y="40" class="t-sub">Writing data beyond allocated bounds corrupts adjacent variables, state flags, and function callbacks</text>
+  </g>
+
+  <g transform="translate(36, 88)">
+    <rect width="928" height="375" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect width="928" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="16" y="21" class="card-h" fill="#0284c7">Memory Layout: Target Buffer char packet[16] vs Adjacent Security Critical Data</text>
+
+    <!-- MEMORY CELLS ROW -->
+    <g transform="translate(24, 52)">
+      <!-- 1. Target Buffer -->
+      <g transform="translate(0, 0)">
+        <rect width="320" height="115" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+        <rect width="320" height="26" rx="6" fill="#0284c7"/>
+        <text x="160" y="18" class="f-mono" font-size="12px" font-weight="700" fill="#ffffff" text-anchor="middle">char packet[16] (Allocated Buffer: 16B)</text>
+        <text x="160" y="58" class="f-mono" font-size="13px" fill="#0f172a" text-anchor="middle">Indices [0 .. 15] (User Payload)</text>
+        <text x="160" y="80" class="f-mono" font-size="12px" fill="#0284c7" text-anchor="middle">Address: 0x555555561000</text>
+        <text x="160" y="102" class="meta-txt" text-anchor="middle">Buffer Limit strictly 16 Bytes</text>
+      </g>
+
+      <!-- 2. Breach Wall -->
+      <g transform="translate(330, 0)">
+        <line x1="0" y1="0" x2="0" y2="115" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="4,3"/>
+        <circle cx="0" cy="57" r="9" fill="#dc2626"/>
+        <text x="0" y="62" class="f-sans" font-size="11px" font-weight="900" fill="#ffffff" text-anchor="middle">!</text>
+      </g>
+
+      <!-- 3. Security Flag: is_admin -->
+      <g transform="translate(340, 0)">
+        <rect width="265" height="115" rx="6" fill="#fff1f2" stroke="#dc2626" stroke-width="1.5"/>
+        <rect width="265" height="26" rx="8" fill="#dc2626"/>
+        <text x="132" y="18" class="f-mono" font-size="12px" font-weight="700" fill="#ffffff" text-anchor="middle">int is_admin (Security Flag)</text>
+        <text x="132" y="52" class="f-mono" font-size="11px" fill="#64748b" text-anchor="middle">Original: 0x00000000 (User)</text>
+        <text x="132" y="74" class="f-mono" font-size="13px" font-weight="900" fill="#dc2626" text-anchor="middle">Overwritten: 0x00000001 (Root)</text>
+        <text x="132" y="102" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">Privilege Escalation Bypass</text>
+      </g>
+
+      <!-- 4. Dispatch Function Pointer -->
+      <g transform="translate(615, 0)">
+        <rect width="265" height="115" rx="6" fill="#fff1f2" stroke="#dc2626" stroke-width="1.5"/>
+        <rect width="265" height="26" rx="8" fill="#dc2626"/>
+        <text x="132" y="18" class="f-mono" font-size="12px" font-weight="700" fill="#ffffff" text-anchor="middle">void (*auth_cb)() (Callback)</text>
+        <text x="132" y="52" class="f-mono" font-size="11px" fill="#64748b" text-anchor="middle">Original: 0x555555555210</text>
+        <text x="132" y="74" class="f-mono" font-size="13px" font-weight="900" fill="#dc2626" text-anchor="middle">Overwritten: 0xDEADBEEFCAFE</text>
+        <text x="132" y="102" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">Direct Control Flow Hijacking (RCE)</text>
+      </g>
+    </g>
+
+    <!-- OOB WRITE VECTOR -->
+    <g transform="translate(24, 185)">
+      <rect width="880" height="38" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+      <text x="440" y="15" class="f-sans" font-size="11px" font-weight="800" fill="#dc2626" text-anchor="middle">UNCHECKED WRITE: packet[16] = 1; OR packet[attacker_idx] = user_val (Arbitrary Write Primitive)</text>
+      <path d="M 20 27 L 855 27" stroke="#dc2626" stroke-width="2.5" marker-end="url(#arrRed)"/>
+    </g>
+
+    <!-- TECHNICAL CALLOUTS -->
+    <g transform="translate(24, 238)">
+      <g transform="translate(0, 0)">
+        <rect width="430" height="115" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#0284c7">EXPLOITATION PRIMITIVE &amp; IMPACT:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">1. Unchecked indexing writes past allocated buffer bounds.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">2. Overwriting state flags elevates unauthenticated privileges.</text>
+        <text x="16" y="86" class="f-sans" font-size="11.5px" font-weight="700" fill="#dc2626">3. Overwriting <tspan font-family="monospace">auth_cb()</tspan> redirects CPU to attacker payload.</text>
+      </g>
+
+      <g transform="translate(450, 0)">
+        <rect width="430" height="115" rx="6" fill="#f0fdf4" stroke="#059669"/>
+        <text x="16" y="22" class="f-sans" font-size="12px" font-weight="800" fill="#059669">HOW FUZZING + ASAN CATCHES OOB WRITE:</text>
+        <text x="16" y="44" class="f-sans" font-size="11.5px" fill="#334155">&#8226; ASan instruments writes: <tspan font-family="monospace">__asan_store4(&amp;packet[idx])</tspan>.</text>
+        <text x="16" y="64" class="f-sans" font-size="11.5px" fill="#334155">&#8226; Write into poisoned redzone (<tspan font-family="monospace">0xFA</tspan>) aborts immediately.</text>
+        <text x="16" y="86" class="f-sans" font-size="11px" font-weight="800" fill="#059669">&#8226; ASan: heap-buffer-overflow (WRITE of size 4)</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Footer Watermark -->
+  <g transform="translate(36, 480)">
+    <text x="0" y="0" class="cpr-txt">Practical Fuzzing Workshop • c0c0n Edition</text>
+    <text x="928" y="0" class="cpr-txt" text-anchor="end">© 2026 Fuzzing.in &#8226; Hardik Shah &#8226; All Rights Reserved</text>
+  </g>
+</svg>

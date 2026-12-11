@@ -1,0 +1,1027 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Fuzzing binaries &amp; getting past parsing barriers · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">ADVANCED WORKFLOWS</span><p class="lesson-number">CHAPTER 05 / 10</p><details class="chapter-toc" open><summary>In this chapter · 13 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-38">Fuzzing in QEMU Mode or Black box Fuzzing</a><a href="#section-39">Persistent Mode in QEMU</a><a href="#section-40">AddressSanitizer with QEMU (QASan)</a><a href="#section-41">Fuzzing Different Architecture Binaries with QEMU</a><a href="#section-42" class="toc-exercise">Worked example 7</a><a href="#section-43">Example 7 walkthrough</a><a href="#section-44">How to Use Dictionaries for Effective Fuzzing</a><a href="#section-45" class="toc-exercise">Worked example 8</a><a href="#section-46">Example 8 walkthrough</a><a href="#section-47">Using the CMPLog Feature to Fuzz a Program</a><a href="#section-48">Rewriting Binaries with e9afl for Binary Instrumentation</a><a href="#section-49">Fuzzing Network Services</a><a href="#section-50">Challenges with Fuzzers</a><a href="#worked-notes-5">Additional worked explanations</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Binary &amp; network targets</div><h1>Fuzzing binaries &amp; getting past parsing barriers</h1><p class="reader-lede">I use this chapter to connect binary-only fuzzing with the practical obstacles that stop inputs reaching deeper code. It covers QEMU, architecture differences, dictionaries, comparison logging, binary rewriting and the extra assumptions involved in network-service fuzzing.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Binary instrumentation, emulation and runtime dependencies</li><li>Magic values, dictionaries, CMPLog and difficult comparisons</li><li>How a network parser differs from a complete stateful service</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-38"><div class="section-meta">EXPLANATION</div><h2>Fuzzing in QEMU Mode or Black box Fuzzing</h2>
+        <h3 id="section-38-heading-1">Why Use QEMU Mode?</h3>
+<p>When source code is unavailable, we can use AFL++&#39;s QEMU mode to fuzz closed-source binaries. QEMU mode also enables cross-architecture fuzzing—for instance, fuzzing ARM or MIPS binaries on an x86_64 host system. Let&#39;s first examine how to fuzz same-architecture binaries with QEMU.</p>
+<h3 id="section-38-heading-2">Example program</h3>
+<p>Compile the C program with GCC:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gcc imgRead.c -o imgRead_qemu
+</code></pre></div>
+<h3 id="section-38-heading-3">Trying to fuzz it with AFL++</h3>
+<p>The binary lacks compile-time instrumentation, so standard <code>afl-fuzz</code> will fail:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -- ./imgRead_qemu @@
+</code></pre></div>
+<p>Error Output: <img src="img/5f01b7b0afad6748.png" alt="No Instrumentation" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: No Instrumentation" width="1420" height="658"></p>
+<p>This is a common scenario in security assessments where source code is unavailable (such as proprietary IoT firmware binaries or third-party drivers).</p>
+<h3 id="section-38-heading-4">How to Use QEMU Mode</h3>
+<p>Verify AFL++ installation with all dependencies (<code>make distrib</code> includes QEMU mode support). Pass the <code>-Q</code> flag to <code>afl-fuzz</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -Q -i in -o out -- ./imgRead_qemu @@ 
+</code></pre></div>
+<aside class="source-note"><p><strong>Note on Black-Box Compilation:</strong> When testing closed-source binaries under QEMU, standard compiler sanitizers (ASan/UBSan) and AFL wrappers (<code>afl-cc</code>) cannot be used because source code is unavailable. Compile targets with standard GCC or Clang. </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-39"><div class="section-meta">EXPLANATION</div><h2>Persistent Mode in QEMU</h2>
+        <h3 id="section-39-heading-1">Persistent Mode in QEMU: Architecture &amp; Benefits</h3>
+<p>Previously, we executed the entire binary from process startup (<code>_start</code> / <code>main</code>) to process termination under QEMU. While this approach allows fuzzing closed-source targets, launching a new QEMU process for every test input introduces heavy initialization overhead. Furthermore, in large production binaries (such as image or document parsers), executing the entire CLI setup for every single iteration wastes CPU cycles when you only want to stress a specific parsing function (e.g. <code>ProcessImage</code>).</p>
+<p>In source-based fuzzing, persistent mode uses the <code>__AFL_LOOP()</code> macro. Because source code is unavailable in black-box targets, AFL++ QEMU mode provides in-memory persistent looping by hooking directly into the target function&#39;s entry point address and resetting CPU state upon function return (similar to WinAFL&#39;s target method approach).</p>
+<h3 id="section-39-heading-2">Locating the Target Function Address</h3>
+<p>To configure QEMU persistent mode, locate the virtual address or symbol offset of the parsing routine:</p>
+<ul>
+<li>If symbol tables are present, use <code>nm</code> or <code>readelf</code> to find the relative function offset.</li>
+<li>For our sample target (<code>imgRead_qemu</code>), locate the offset of <code>ProcessImage</code>:</li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">nm -na imgRead_qemu | grep ProcessImage
+</code></pre></div>
+<p>Offset like below(on your system it might differ):</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">000000000000129c T ProcessImage
+</code></pre></div>
+<p>QEMU Address Layout it will load binary at address:0x4000000000 Verification:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ AFL_QEMU_DEBUG_MAPS=1 afl-qemu-trace ./imgRead_qemu
+4000000000-4000001000 r--p 00000000 08:01 3560660                        ~/fuzzing_training/excercises/qemu_mode/imgRead_qemu
+4000001000-4000002000 r-xp 00001000 08:01 3560660                        ~/fuzzing_training/excercises/qemu_mode/imgRead_qemu
+4000002000-4000003000 r--p 00002000 08:01 3560660                        ~/fuzzing_training/excercises/qemu_mode/imgRead_qemu
+4000003000-4000004000 r--p 00002000 08:01 3560660                        ~/fuzzing_training/excercises/qemu_mode/imgRead_qemu
+4000004000-4000005000 rw-p 00003000 08:01 3560660                        ~/fuzzing_training/excercises/qemu_mode/imgRead_qemu
+4001005000-4001006000 ---p 00000000 00:00 0
+4001006000-4001806000 rw-p 00000000 00:00 0                              [stack]
+4001806000-4001807000 r--p 00000000 08:01 3941691                        /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+4001807000-400182c000 r-xp 00001000 08:01 3941691                        /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+400182c000-4001836000 r--p 00026000 08:01 3941691                        /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+4001836000-4001838000 r--p 00030000 08:01 3941691                        /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+4001838000-400183a000 rw-p 00032000 08:01 3941691                        /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+400183a000-400183c000 rw-p 00000000 00:00 0
+4001852000-4001878000 r--p 00000000 08:01 3944869                        /usr/lib/x86_64-linux-gnu/libc.so.6
+4001878000-40019cd000 r-xp 00026000 08:01 3944869                        /usr/lib/x86_64-linux-gnu/libc.so.6
+40019cd000-4001a20000 r--p 0017b000 08:01 3944869                        /usr/lib/x86_64-linux-gnu/libc.so.6
+4001a20000-4001a24000 r--p 001ce000 08:01 3944869                        /usr/lib/x86_64-linux-gnu/libc.so.6
+4001a24000-4001a26000 rw-p 001d2000 08:01 3944869                        /usr/lib/x86_64-linux-gnu/libc.so.6
+4001a26000-4001a35000 rw-p 00000000 00:00 0
+ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsyscall]
+no input file
+</code></pre></div>
+<p>Calculating the address of ProcessImage which is 0x00000000000011d0 to 0x4000000000, it will become 0x400000129c</p>
+<p>Exporting variables so that AFL can use it, we will set one Env Variable as follows:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">export AFL_QEMU_PERSISTENT_ADDR=0x400000129c
+</code></pre></div>
+<p>Additional environment variables which is, so that it saves GPR and can restore them:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">export AFL_QEMU_PERSISTENT_GPR=1
+</code></pre></div>
+<p>Start Fuzzing with -Q options(this is the same command which we have used previously for QEMU mode)  no specific options needed for QEMU persistent mode:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -Q -i in -o out -- ./imgRead_qemu @@ 
+</code></pre></div>
+<p>Cleanup the variables <strong>AFL_QEMU_PERSISTENT_ADDR</strong> and <strong>AFL_QEMU_PERSISTENT_GPR</strong>, use following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">unset AFL_QEMU_PERSISTENT_ADDR
+unset AFL_QEMU_PERSISTENT_GPR
+</code></pre></div>
+<p><strong>An example of mutation choices</strong>:</p>
+<p>Exercise, first with normal QEMU mode and then with persistent mode.</p>
+<ul>
+<li>Compare speeds</li>
+<li>This approach will be useful when you will fuzz multiple black box binaries.</li>
+</ul>
+
+
+      </section><section class="course-section" id="section-40"><div class="section-meta">EXPLANATION</div><h2>AddressSanitizer with QEMU (QASan)</h2><aside class="editor-note"><strong>Binary sanitization</strong><p>Current AFL++ binary-target documentation describes QASan with AFL_USE_QASAN=1 in supported builds. A normal prebuilt binary does not acquire compiler ASan instrumentation merely because an environment variable is set. Check the QEMU/QASan support in your chosen AFL++ revision and reproduce with the same runtime.</p></aside>
+        <h3 id="section-40-heading-1">Can we use ASAN with Qemu?</h3>
+<p>ASAN is beneficial in finding bugs, but by default its not supported with QEMU mode. if we can use this with QEMU then it will enhance our bug finding capabilities.</p>
+<p>Luckily, there is a way to use ASAN with QEMU which is called QASAN: <a href="https://github.com/andreafioraldi/qasan" target="_blank" rel="noopener noreferrer">https://github.com/andreafioraldi/qasan</a></p>
+<h3 id="section-40-heading-2">How to use it?</h3>
+<p>Built-in Support for QASAN so if we want to fuzz any binary in QEMU mode and use QASAN we can  use an Env Variable as below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">AFL_USE_QASAN=1 afl-fuzz -i in -o out_qemu -Q -- ./imgRead_qemu @@
+</code></pre></div>
+<p>This will enable QASAN for QEMU mode while fuzzing with afl++.</p>
+<h3 id="section-40-heading-3">How to replicate crashes found with it?</h3>
+<p>You can use following command to replicate crash with QEMU, need to use AFL_USE_QASAN=1 with afl-qemu-trace:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ AFL_USE_QASAN=1 afl-qemu-trace ./imgRead_qemu out_qemu/default/crashes/id:000003,sig:11,src:000001,time:3760,execs:1095,op:havoc,rep:8
+</code></pre></div>
+<p>The console displays the AddressSanitizer crash report:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">        Header  width   height  data
+
+        IM�����������   -2004318072     -2004318072     �
+=================================================================
+==95322==ERROR: QEMU-AddressSanitizer: heap-buffer-overflow on address 0x00007fabd1d2be50 at pc 0x00007fabd1d26306 bp 0x00007fabd1d23d40 sp 0x00007fabd1d23cc0
+WRITE of size 8 at 0x00007fabd1d2be50 thread T95322
+    #0 0x00007fabd1d26306 in ProcessImage (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1306)
+    #1 0x00007fabd1d26448 in main (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1448)
+    #2 0x00007fabd2b1918a in __libc_start_call_main ./csu/../sysdeps/x86/libc-start.c:74
+    #3 0x00007fabd2b19245 in call_init ./csu/../csu/libc-start.c:128
+    #4 0x00007fabd3a7c8e9 in __libc_start_main ~/fuzzing_training/AFLplusplus/qemu_mode/libqasan/libqasan.c:97
+    #5 0x00007fabd1d260f1 in _start (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x10f1)
+
+0x00007fabd1d2be51 is located 0 bytes to the right of 1-byte region [0x00007fabd1d2be50,0x00007fabd1d2be51)
+allocated by thread T95322 here:
+    #0 0x00007fabd3a7e093 in __libqasan_malloc ~/fuzzing_training/AFLplusplus/qemu_mode/libqasan/malloc.c:191
+    #1 0x00007fabd3a7cb5f in malloc ~/fuzzing_training/AFLplusplus/qemu_mode/libqasan/hooks.c:96
+    #2 0x00007fabd1d26306 in ProcessImage (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1306)
+    #3 0x00007fabd1d26448 in main (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1448)
+    #4 0x00007fabd2b1918a in __libc_start_call_main ./csu/../sysdeps/x86/libc-start.c:74
+    #5 0x00007fabd2b19245 in call_init ./csu/../csu/libc-start.c:128
+    #6 0x00007fabd3a7c8e9 in __libc_start_main ~/fuzzing_training/AFLplusplus/qemu_mode/libqasan/libqasan.c:97
+    #7 0x00007fabd1d260f1 in _start (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x10f1)
+
+SUMMARY: QEMU-AddressSanitizer: heap-buffer-overflow in ProcessImage (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1306)
+Shadow bytes around the buggy address:
+  0x0ff5fa39d770: fb fb fb fb fb fb fb fb fb fb fb fb fb fb fb fb
+  0x0ff5fa39d780: 00 00 00 00 00 00 fa fa fa fa fa fa fa fa fa fa
+  0x0ff5fa39d790: fa fa fa fa fa fa 00 00 00 00 00 00 00 00 00 00
+  0x0ff5fa39d7a0: 00 00 04 fb fb fb fb fb fb fb fb fb fb fb fb fb
+  0x0ff5fa39d7b0: fb fb fb 00 00 00 00 00 00 00 fa fa fa fa fa fa
+=&gt;0x0ff5fa39d7c0: fa fa fa fa fa fa fa fa fa fa[01]fb fb fb fb fb
+  0x0ff5fa39d7d0: fb fb fb fb fb fb fb fb fb fb fb 00 00 00 00 00
+  0x0ff5fa39d7e0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x0ff5fa39d7f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x0ff5fa39d800: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x0ff5fa39d810: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Heap right redzone:      fb
+  Freed heap region:       fd
+  Poisoned by user:        f7
+  ASan internal:           fe
+  Shadow gap:              cc
+==95322==ABORTING
+QEMU-AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==95322==ERROR: QEMU-AddressSanitizer: SEGV on unknown address 0x00007fabd1d2be51 (pc 0x00007fabd1d26306 bp 0x00007fabd1d23d40 sp 0x00007fabd1d23cc0 T95322)
+    #0 0x00007fabd1d26306 in ProcessImage (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1306)
+    #1 0x00007fabd1d26448 in main (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1448)
+    #2 0x00007fabd2b1918a in __libc_start_call_main ./csu/../sysdeps/x86/libc-start.c:74
+    #3 0x00007fabd2b19245 in call_init ./csu/../csu/libc-start.c:128
+    #4 0x00007fabd3a7c8e9 in __libc_start_main ~/fuzzing_training/AFLplusplus/qemu_mode/libqasan/libqasan.c:97
+    #5 0x00007fabd1d260f1 in _start (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x10f1)
+
+QEMU-AddressSanitizer can not provide additional info.
+SUMMARY: QEMU-AddressSanitizer:  in ProcessImage (~/fuzzing_training/excercises/qemu_mode/imgRead_qemu+0x1306)
+==95322==ABORTING
+QEMU: uncaught target signal 11 (Segmentation fault) - core dumped
+[1]    95322 segmentation fault  AFL_USE_QASAN=1 afl-qemu-trace ./imgRead_qemu 
+</code></pre></div>
+<p>Detailed Output about the crash rather then  showing a &#34;Segmentation fault&#34;.</p>
+
+
+      </section><section class="course-section" id="section-41"><div class="section-meta">EXPLANATION</div><h2>Fuzzing Different Architecture Binaries with QEMU</h2>
+        <h3 id="section-41-heading-1">Different architecture binaries(Arm or MIPS on Intel/Others)?</h3>
+<p>AFL++ and QEMU AKA quick emulator. Using this we can run different architecture binaries on our system. It can emulate many architecture.</p>
+<h3 id="section-41-heading-2">How does it work?</h3>
+<ul>
+<li>QEMU Patching so that it gets coverage feedback.</li>
+<li>Translation of one architecture(being emulated) to another(being run).</li>
+<li>Coverage Data to shared memory.</li>
+<li>Both fuzzer and QEMU can access this data.</li>
+<li>With this we can fuzz any architecture binary supported by QEMU with AFL++.</li>
+</ul>
+<h3 id="section-41-heading-3">Setting up environment</h3>
+<p>Generating different architecture builds. We need to install respective architecture tool chain so that we can compile C/C++ programs for that architecture.</p>
+<h4 id="section-41-heading-4">Installing Tool chains for various architectures.</h4>
+<p>Install <em>ARM</em> 32 bit tool chain:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install gcc make gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi
+</code></pre></div>
+<p>To generate <strong>ARM64</strong> build tool chain, Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+</code></pre></div>
+<p>Install Toolchain for <strong>MIPS</strong> as well, Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt install -y gcc-mips-linux-gnu
+</code></pre></div>
+<h4 id="section-41-heading-5">Creating different architecture binaries for Damn_Vulnerable_C_Program</h4>
+<p>Now let&#39;s create a 32 bit <strong>ARM</strong> binary of imgRead.c, Run: Navigate to Directory:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd arm_mode
+</code></pre></div>
+<p>Compile:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">arm-linux-gnueabi-gcc -ggdb -O0 imgRead.c -o imgRead_arm32
+</code></pre></div>
+<p>This will generate a 32 bit <strong>ARM</strong> binary: imgRead_arm32</p>
+<p>Create ARM64 Binary, Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">aarch64-linux-gnu-gcc -ggdb -O0 imgRead.c -o imgRead_arm64
+</code></pre></div>
+<p>This will generate a 64 bit <strong>ARM</strong> binary: imgRead_arm64</p>
+<p>Let&#39;s generate 32 bit <strong>MIPS</strong> binary as well, Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mips-linux-gnu-gcc -ggdb -O0 imgRead.c -o imgRead_mips32
+</code></pre></div>
+<p>QEMU Version of QEMU which is compiled for a single architecture, so we can not  run other architecture out of the box. This binary is present inside AFLplusplus directory as <strong>afl-qemu-trace</strong> Check AFL++ and see help option, run this command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./afl-qemu-trace -h
+</code></pre></div>
+<p>Output:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">usage: QEMU-aarch64 [options] program [arguments...]
+Linux CPU emulator (compiled for aarch64 emulation)
+</code></pre></div>
+<p>The architecture of the tracer must match the binary being tested. The workshop example used an AArch64 tracer for ARM64 binaries; other architectures need the corresponding backend. Distinct tracer names in the lab made those builds accessible from the command line.</p>
+<p>Build for ARM32 and copy it to <strong>&#34;/usr/local/bin&#34;</strong>, use this command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd QEMU_mode 
+CPU_TARGET=arm ./build_qemu_support.sh
+sudo cp ../afl-qemu-trace /usr/local/bin/afl-qemu-trace-arm
+</code></pre></div>
+<p>Build for ARM64 (arm64 bit) by running following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CPU_TARGET=aarch64 ./build_qemu_support.sh
+sudo cp ../afl-qemu-trace /usr/local/bin/afl-qemu-trace-aarch64
+</code></pre></div>
+<p>Build for MIPS as well, Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">CPU_TARGET=mips ./build_qemu_support.sh
+sudo cp ../afl-qemu-trace /usr/local/bin/afl-qemu-trace-mips
+</code></pre></div>
+<p>You can follow this exact workflow to cross-fuzz binaries compiled for other architectures (ARM, MIPS, PPC).</p>
+<h3 id="section-41-heading-6">Running Binaries with afl-qemu-trace</h3>
+<p>Run MIPS Binary, run this command, we can see following output:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">./imgRead_mips32
+zsh: exec format error: ./imgRead_mips32
+</code></pre></div>
+<p>Unsupported Binary on this architecture. Trace MIPS Binary, Run and check the output:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-qemu-trace-mips ./imgRead_mips32
+afl-qemu-trace-mips: Could not open &#39;/lib/ld.so.1&#39;: No such file or directory
+</code></pre></div>
+<p>Missing Dependencies &#34;ld.so.1&#34;, let&#39;s use locate command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">locate ld.so.1
+/usr/mips-linux-gnu/lib/ld.so.1
+</code></pre></div>
+<p>With the shared library dependencies satisfied, execute <code>afl-qemu-trace-mips</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-qemu-trace-mips -L /usr/mips-linux-gnu/ ./imgRead_mips32
+Can&#39;t open file or file doesn&#39;t exist.
+</code></pre></div>
+<p>Success, it expect file name as argument and gives error message as we didn&#39;t give any args. Note that our MIPS binary is non-static so we need to use &#34;-L /usr/mips-linux-gnu&#34;, to avoid givng it we can modify our compile argument as follows:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mips-linux-gnu-gcc imgRead.c -o imgRead_mips32_static -static
+</code></pre></div>
+<p>Static Linking.</p>
+<aside class="source-note"><p> In real-world firmware fuzzing scenarios where binaries are dynamically linked against custom root filesystems, the <code>-L &lt;rootfs_path&gt;</code> flag is essential to tell QEMU where to find the target&#39;s cross-compiled shared libraries. </p>
+</aside>
+<p>Proceed to Fuzzing,To fuzz this, use this command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -U -i in -o out -- afl-qemu-trace-mips -L /usr/mips-linux-gnu ./imgRead_mips32 @@
+</code></pre></div>
+<p>Fuzzing Started and a few crashes. Note that in QEMU mode we don&#39;t get Sanitizers.</p>
+
+
+      </section><section class="course-section" id="section-42"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 7: Cross-architecture execution with QEMU</h2>
+        <p><strong>What this example demonstrates: Learning how to fuzz different architecture binary with QEMU.</strong></p>
+
+<p>Generate Binary of imgRead.c program and fuzz it with QEMU.(you can generate any other architecture build as well)</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);            
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		//if(strcmp(img.header,&#34;IMG&#34;)==0)
+		//{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+			//do not assume portable signed wraparound
+			//will cause very large/small memory allocation.
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+
+			//heap buffer overflow
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+			//double free	
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				//use after free
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			//integer underflow 0-1=-1
+			//negative so will cause very large memory allocation
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+
+			//heap buffer overflow
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			//divide by zero
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			//OOBR read bytes past stack/heap buffer
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+
+			//OOBW write bytes past stack/heap buffer
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				//memory leak here
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				//stack exhaustion here
+				stack_operation();
+			}
+			else{
+				//heap exhaustion here
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+<h3 id="section-42-heading-1">Hints</h3>
+<ol type="1">
+<li>Compile afl-qemu-trace for arm 32 bit architecture or other architecture you want to fuzz.</li>
+<li>Missing Files, you need to locate the lib and give the path to arm lib as we did for MIPS.</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-43"><div class="section-meta">WALKTHROUGH</div><h2>Example 7 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># 1. Cross compiler is already pre-installed on the VM (gcc-arm-linux-gnueabi)
+cd ~/fuzzing_training/excercises/arm_mode
+
+# 2. Compile target for ARM (or use pre-compiled imgRead_arm32)
+arm-linux-gnueabi-gcc -static imgRead.c -o imgRead_arm
+
+# 3. Fuzz using QEMU Mode
+afl-fuzz -Q -i ../qemu_mode/in -o out -- ./imgRead_arm @@
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-44"><div class="section-meta">EXPLANATION</div><h2>How to Use Dictionaries for Effective Fuzzing</h2>
+        <h3 id="section-44-heading-1">What is a dictionary?</h3>
+<p>Fuzzing Process and then check for new paths. File Structure which consist of Headers and different tags. For example, a PDF file will always have a header &#34;%PDF&#34; at the start. It will also have multiple tags like &#34;JS&#34;,&#34;Color&#34;,&#34;Font&#34;,&#34;Encode&#34;,&#34;Stream&#34; etc inside the file.</p>
+<p>Mandatory Elements and the program will verify them,It will discard the files which doesn&#39;t contains proper header or tags. Fuzzers may not discover new paths until it finds correct headers. Eventually it can find them on its own but to save time, how about we generate a dictionary containing all such tags and give it to fuzzer?</p>
+<h3 id="section-44-heading-2">Why do we need it?</h3>
+<p>Modify the imgRead.c program, we will add a check to make sure that input file always start with &#34;IMG&#34; if it doesn&#39;t then input will be discarded. here is the code:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);            
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		if(strcmp(img.header,&#34;IMG&#34;)==0)
+		{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+			//do not assume portable signed wraparound
+			//will cause very large/small memory allocation.
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+
+			//heap buffer overflow
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+			//double free	
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				//use after free
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			//integer underflow 0-1=-1
+			//negative so will cause very large memory allocation
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+
+			//heap buffer overflow
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			//divide by zero
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			//OOBR read bytes past stack/heap buffer
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+
+			//OOBW write bytes past stack/heap buffer
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				//memory leak here
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				//stack exhaustion here
+				stack_operation();
+			}
+			else{
+				//heap exhaustion here
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		}
+		else
+			printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+<p>Compile:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cc imgRead_headercheck.c -fsanitize=address,undefined -o imgRead_headercheck
+</code></pre></div>
+<p>Generate Input which doesn&#39;t contains &#34;IMG&#34;, run the command below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">echo &#34;XXX&#34; &gt; in/1.img
+</code></pre></div>
+<p>Fuzzing Attempt</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -- ./imgRead_headercheck @@
+</code></pre></div>
+<p>Observations but you will not find any crash.</p>
+<ul>
+<li>This is a very small program but adding a simple check messed up everything!</li>
+<li>Importance of Corpus, it helps in such cases.</li>
+</ul>
+<h3 id="section-44-heading-3">Benefits of Using a Dictionary</h3>
+<h4 id="section-44-heading-4">Pros</h4>
+<ol type="1">
+<li>This will help fuzzer to discover new paths in a short amount of time.</li>
+<li>We want our fuzzer to discover new code path and not the header or tags.</li>
+</ol>
+<h4 id="section-44-heading-5">Cons</h4>
+<ol type="1">
+<li>We may need to spend some time in creating dictionaries.</li>
+</ol>
+<h3 id="section-44-heading-6">How to generate dictionaries?</h3>
+<ul>
+<li>Use &#34;string&#34; or equivalent command to find all the strings or tags in the executable file or libraries, create a text file containing this tags, this will be called dictionary file. or</li>
+<li>Use available dictionaries from the web, example: <a href="https://github.com/AFLplusplus/AFLplusplus/tree/stable/dictionaries" target="_blank" rel="noopener noreferrer">AFL++ Dictionaries</a></li>
+<li>it should be in name=&#34;value&#34; format e.g. header=&#34;IMG&#34; otherwise AFL++ will not be able to load this file.</li>
+</ul>
+<h3 id="section-44-heading-7">How to pass them to fuzzer?</h3>
+<ul>
+<li>Use &#34;-x&#34; option with afl-fuzz, you can give path to dictionary file(up to 4 files/times -x can be given).</li>
+</ul>
+
+
+      </section><section class="course-section" id="section-45"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 8: Dictionaries and format gates</h2>
+        <p><strong>What this example demonstrates: Learning how to create dictionaries</strong></p>
+
+<ol type="1">
+<li>Update Target with &#34;IMG&#34; check and see if it contains any dictionaries words which we can use and fuzz it with AFL, use -x option for dictionary.</li>
+<li>Analyze Executable inside them and create a dictionaries text file.</li>
+</ol>
+<aside class="source-note"><p><strong>Pro Tip:</strong> For a comprehensive guide on AFL++ dictionaries, refer to the official documentation: [AFL++ Dictionaries README](https://github.com/AFLplusplus/AFLplusplus/blob/stable/dictionaries/README.md). </p>
+</aside>
+
+
+      </section><section class="course-section solution-section" id="section-46"><div class="section-meta">WALKTHROUGH</div><h2>Example 8 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-46-heading-1">Create Dictionary</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd ~/fuzzing_training/excercises/dictionary_mode
+echo &#34;header=\&#34;IMG\&#34;&#34; &gt; imgRead.dict  
+</code></pre></div>
+<h3 id="section-46-heading-2">Fuzzer Execution</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -x imgRead.dict -- ./imgRead_headercheck @@ 
+</code></pre></div>
+<h3 id="section-46-heading-3">Verification</h3>
+<p>Check afl-fuzz startup messages:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -x imgRead.dict -- ./imgRead_headercheck @@
+afl-fuzz++4.07a based on afl by Michal Zalewski and a large online community
+[+] afl++ is maintained by Marc &#34;van Hauser&#34; Heuse, Heiko &#34;hexcoder&#34; Eißfeldt, Andrea Fioraldi and Dominik Maier
+[+] afl++ is open source, get it at https://github.com/AFLplusplus/AFLplusplus
+[+] NOTE: afl++ &gt;= v3 has changed defaults and behaviours - see README.md
+[+] No -M/-S set, autoconfiguring for &#34;-S default&#34;
+[*] Getting to work...
+[+] Using exponential power schedule (FAST)
+[+] Enabled testcache with 50 MB
+[+] Generating fuzz data with a length of min=1 max=1048576
+[*] Checking core_pattern...
+[!] WARNING: Could not check CPU scaling governor
+[+] You have 6 CPU cores and 2 runnable tasks (utilization: 33%).
+[+] Try parallel jobs - see /usr/local/share/doc/afl/fuzzing_in_depth.md#c-using-multiple-cores
+[*] Setting up output directories...
+[+] Output directory exists but deemed OK to reuse.
+[*] Deleting old session data...
+[+] Output dir cleanup successful.
+[*] Checking CPU core loadout...
+[+] Found a free CPU core, try binding to #0.
+[*] Scanning &#39;in&#39;...
+[+] Loaded a total of 1 seeds.
+[*] Creating hard links for all input files...
+[*] Validating target binary...
+[*] Spinning up the fork server...
+[+] All right - fork server is up.
+[*] Target map size: 66
+[*] No auto-generated dictionary tokens to reuse.
+[*] Loading extra dictionary from &#39;imgRead.dict&#39; (level 0)...
+[*] Loaded 1 extra tokens, size range 3 B to 3 B.
+[+] Loaded a total of 1 extras.
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-47"><div class="section-meta">EXPLANATION</div><h2>Using the CMPLog Feature to Fuzz a Program</h2>
+        <h3 id="section-47-heading-1">Overview: Comparison Logging (Redqueen)</h3>
+<p>Let&#39;s analyze our target program in IDA Pro / Ghidra:</p>
+<p><img src="img/b36a5b8b15a6e584.png" alt="CMP Instruction" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: CMP Instruction" width="1198" height="514"></p>
+<p>When a program uses comparison instructions (<code>cmp</code>, <code>strcmp</code>, <code>memcmp</code>) to validate magic header bytes or multi-byte values, mutation fuzzers can struggle to guess the exact sequence randomly.</p>
+<p>Instead of manually extracting string tokens or creating dictionaries, AFL++ includes the <strong>CMPLog</strong> engine (based on Redqueen). CMPLog instruments comparisons at runtime, logs operand values, and dynamically synthesizes the matching bytes directly into the input stream without requiring heavyweight symbolic execution.</p>
+<p><img src="img/28df351530e7c0ab_light.svg" alt="AFL++ Cmplog and Redqueen Architecture" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: AFL++ Cmplog and Redqueen Architecture" width="1000" height="505"></p>
+<h3 id="section-47-heading-2">How to Use the CMPLog Feature</h3>
+<p>To leverage CMPLog, you compile the target twice:</p>
+<ol type="1">
+<li><strong>Standard Instrumented Target</strong>: Compiled with <code>afl-clang-fast</code> for high-speed coverage guidance.</li>
+<li><strong>CMPLog Instrumented Target</strong>: Compiled with <code>AFL_LLVM_CMPLOG=1</code> to log comparison operands.</li>
+</ol>
+<p>Normal build we already have or can create using afl-cc.</p>
+<h3 id="section-47-heading-3">How to create CMPLog build?</h3>
+<p>First we will create a normal build and then We will use an env variable AFL_LLVM_CMPLOG=1, as below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-clang-fast imgRead_headercheck.c -o imgRead_headercheck
+export AFL_LLVM_CMPLOG=1
+afl-clang-fast imgRead_headercheck.c -o imgRead_cmplog
+unset AFL_LLVM_CMPLOG
+</code></pre></div>
+<p>If we open imgRead_cmplog in IDA we will see following: <img src="img/7cf0a350499c34cb.png" alt="cmplog hook" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: cmplog hook" width="1198" height="464"></p>
+<p>Now we can use &#34;-c&#34; with afl-fuzz to fuzz this program as below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -c ./imgRead_cmplog -m none -- ./imgRead_headercheck @@
+</code></pre></div>
+<p>Run this command and see how much time it takes to find crashes now compare to previous run when we didn&#39;t had cmplog build.</p>
+
+
+      </section><section class="course-section" id="section-48"><div class="section-meta">EXPLANATION</div><h2>Rewriting Binaries with e9afl for Binary Instrumentation</h2>
+        <h3 id="section-48-heading-1">Overview: Static Binary Rewriting with e9afl</h3>
+<p>When source code is unavailable, we can either emulate execution with QEMU or inject AFL++ instrumentation directly into the compiled ELF binary via static binary rewriting. Static rewriting eliminates QEMU emulation overhead, yielding near-native execution speeds without needing source code recompilation. A popular open-source utility for Linux x86_64 binaries is <strong>e9afl</strong> (<a href="https://github.com/GJDuck/e9afl" target="_blank" rel="noopener noreferrer">e9afl on GitHub</a>).</p>
+<h3 id="section-48-heading-2">Installing e9afl</h3>
+<p>Clone the repository and build the binary:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/GJDuck/e9afl.git
+cd e9afl
+./build.sh
+</code></pre></div>
+<p>This generates the <code>e9afl</code> executable. Add it to your <code>PATH</code> for convenient access across the terminal:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">export PATH=&#34;$PATH:$HOME/fuzzing_training/e9afl&#34;
+echo &#39;export PATH=&#34;$PATH:$HOME/fuzzing_training/e9afl&#34;&#39; &gt;&gt; ~/.bashrc
+</code></pre></div>
+<p>Once added, you can invoke <code>e9afl</code> directly from any working directory.</p>
+<h3 id="section-48-heading-3">Using e9afl for Binary Instrumentation</h3>
+<p>First, compile a binary using GCC without AFL++ instrumentation:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd exercises/static_rewriting
+gcc -fsanitize=address,undefined imgRead.c -o imgRead 
+</code></pre></div>
+<p>This compiles the uninstrumented <code>imgRead</code> binary (with ASan/UBSan checks). Now, use <code>e9afl</code> to insert AFL++ coverage instrumentation directly into the compiled ELF binary:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">~/fuzzing_training/e9afl/e9afl imgRead
+</code></pre></div>
+<p>We can see the following output: <img src="img/23be2057b56bb32a.png" alt="e9afl compile" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: e9afl compile" width="1847" height="727"></p>
+<p>Now, fuzz the rewritten binary with AFL++:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-fuzz -i in -o out -m none -- ./imgRead.afl @@
+</code></pre></div>
+<p>Static binary rewriting with <code>e9afl</code> avoids the runtime overhead of QEMU emulation while instrumenting closed-source or legacy binaries.</p>
+<p><strong>Note: </strong><code>e9afl</code> currently supports x86_64 Linux ELF binaries.</p>
+
+
+      </section><section class="course-section" id="section-49"><div class="section-meta">EXPLANATION</div><h2>Fuzzing Network Services</h2><aside class="editor-note"><strong>Protocol fidelity</strong><p>Desocketing is useful for request parsers but is not a complete model of a live protocol. Connection state, multiple reads, timeouts, authentication and multiple sessions can change behavior. Treat a preload shim as part of the harness and reproduce important results through the original application boundary.</p></aside>
+        <h3 id="section-49-heading-1">Fuzzing Network Targets via Desocketing</h3>
+<p>So far, all of our target applications have processed inputs from local files. In production and enterprise environments, critical attack surfaces are exposed over network sockets (DNS, HTTP, MQTT, and custom TCP/UDP daemons).</p>
+<p>To fuzz network daemons with coverage-guided fuzzers like AFL++, security researchers commonly use two approaches:</p>
+<ol type="1">
+<li><strong>Source Code Refactoring</strong>: Modify socket <code>recv()</code> and <code>accept()</code> calls to read from standard input (<code>stdin</code>) or local files.</li>
+<li><strong>Network Desocketing via LD_PRELOAD (Preeny)</strong>: Intercept socket APIs (<code>socket</code>, <code>bind</code>, <code>listen</code>, <code>accept</code>, <code>recv</code>) with a preloaded shared library so the application transparently reads test cases from <code>stdin</code> as if they arrived over a live TCP connection.</li>
+</ol>
+<h3 id="section-49-heading-2">Target Network Server Example</h3>
+<p>Below is our sample image reader modified into a network daemon listening on TCP port 31337:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+https://www.geeksforgeeks.org/socket-programming-cc/
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;string.h&gt;
+#include &lt;sys/socket.h&gt;
+#include &lt;arpa/inet.h&gt;
+#include&lt;unistd.h&gt;	//write
+
+#include&lt;pthread.h&gt; //for threading , link with lpthread
+
+//structure which holds our data
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+int ProcessImage(char *buffer, size_t size);
+
+int SetupServer(){
+	int server_fd, new_socket, valread;
+	struct sockaddr_in address;
+	int opt = 1;
+	int addrlen = sizeof(address);
+	char buffer[1024] = {0};
+	char *hello = &#34;Hello from server&#34;;
+
+	// Creating socket file descriptor
+	if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 0)
+	{
+		perror(&#34;socket failed&#34;);
+		exit(EXIT_FAILURE);
+	}
+
+	// Forcefully attaching socket to the port 8080
+	if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT,
+				&amp;opt, sizeof(opt)))
+	{
+		perror(&#34;setsockopt&#34;);
+		exit(EXIT_FAILURE);
+	}
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = INADDR_ANY;
+	address.sin_port = htons( 31337 );
+
+	// Forcefully attaching socket to the port 8080
+	if (bind(server_fd, (struct sockaddr *)&amp;address, 
+				sizeof(address))&lt;0)
+	{
+		perror(&#34;bind failed&#34;);
+		exit(EXIT_FAILURE);
+	}
+	if (listen(server_fd, 3) &lt; 0)
+	{
+		perror(&#34;listen&#34;);
+		exit(EXIT_FAILURE);
+	}
+	if ((new_socket = accept(server_fd, (struct sockaddr *)&amp;address, 
+					(socklen_t*)&amp;addrlen))&lt;0)
+	{
+		perror(&#34;accept&#34;);
+		exit(EXIT_FAILURE);
+	}
+	valread = read( new_socket , buffer, 1024);
+	printf(&#34;%s\n&#34;,buffer );
+	ProcessImage(buffer,valread);
+	return 0;
+}
+
+int ProcessImage(char* buffer, size_t size){
+	if(size&lt;=12){
+		return 0;
+	}
+
+	struct Image *img;
+	img = (struct Image*)buffer;
+
+	printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+	printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img-&gt;header,img-&gt;width,img-&gt;height,img-&gt;data);
+
+	//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+	//do not assume portable signed wraparound
+	//will cause very large/small memory allocation.
+	int size1 = img-&gt;width + img-&gt;height;
+	char* buff1=(char*)malloc(size1);
+
+	//heap buffer overflow
+	memcpy(buff1,img-&gt;data,sizeof(img-&gt;data));
+	free(buff1);
+	//double free	
+	if (size1/2==0){
+		free(buff1);
+	}
+	else{
+		//use after free
+		if(size1/3 == 0){
+			buff1[0]=&#39;a&#39;;
+		}
+	}
+
+	//integer underflow 0-1=-1
+	//negative so will cause very large memory allocation
+	int size2 = img-&gt;width - img-&gt;height+100;
+	//printf(&#34;Size1:%d&#34;,size1);
+	char* buff2=(char*)malloc(size2);
+
+	//heap buffer overflow
+	memcpy(buff2,img-&gt;data,sizeof(img-&gt;data));
+
+	//divide by zero
+	int size3= img-&gt;width/img-&gt;height;
+	//printf(&#34;Size2:%d&#34;,size3);
+
+	char buff3[10];
+	char* buff4 =(char*)malloc(size3);
+	memcpy(buff4,img-&gt;data,sizeof(img-&gt;data));
+
+	//OOBR read bytes past stack/heap buffer
+	char OOBR = buff3[size3];
+	char OOBR_heap = buff4[size3];
+
+	//OOBW write bytes past stack/heap buffer
+	buff3[size3]=&#39;c&#39;;
+	buff4[size3]=&#39;c&#39;;
+
+	if(size3&gt;10){
+		//memory leak here
+		buff4=0;
+	}
+	else{
+		free(buff4);
+	}
+
+	free(buff2);
+
+return 0;
+}
+
+int main(int argc, char **argv)
+{
+	//ProcessImage(argv[1]);
+	SetupServer();
+	return 0;
+}
+</code></pre></div>
+<h3 id="section-49-heading-3">Compile it using AFL++</h3>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cc imgRead_socket.c -fsanitize=address,undefined -o imgRead_socket
+</code></pre></div>
+<h3 id="section-49-heading-4">Run the server and test it</h3>
+<p>If you run this server, you will notice that it opens a network socket and waits for an incoming connection. The challenge is fuzzing network services efficiently, as AFL++ expects inputs from files or standard input.</p>
+<p>To solve this problem without modifying server source code, AFL++ provides <code>socketfuzz</code> (a Preeny-based library) that intercepts network socket APIs (<code>accept</code>, <code>recv</code>, <code>read</code>) and redirects them to read directly from standard input (<code>stdin</code>). This tool is located under <code>AFLplusplus/utils/socket_fuzzing/</code>.</p>
+<h3 id="section-49-heading-5">Compiling Preeny</h3>
+<p>Compile the shared library by running the following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cd AFLplusplus/utils/socket_fuzzing
+gcc -shared -fPIC socketfuzz.c -o socketfuzz.so
+sudo cp socketfuzz.so /usr/local/lib/afl
+</code></pre></div>
+<h3 id="section-49-heading-6">Fuzzing with AFL++ and Preeny</h3>
+<p>Run following command to fuzz:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">AFL_PRELOAD=/usr/local/lib/afl/socketfuzz.so afl-fuzz -i in -o out -m none -- ./imgRead_socket
+</code></pre></div>
+<p>AFL++ starts fuzzing the network binary at near-native speeds, successfully discovering unique crashes.</p>
+<aside class="source-note"><p> Note that we don&#39;t have <code>@@</code> in the command line here because <code>socketfuzz</code> delivers test cases to the application via standard input (<code>stdin</code>). </p>
+</aside>
+
+
+      </section><section class="course-section" id="section-50"><div class="section-meta">EXPLANATION</div><h2>Challenges with Fuzzers</h2>
+        <h3 id="section-50-heading-1">Is it really easy to find crashes with fuzzers?</h3>
+<p>We have seen in previous section that by simply adding a check for &#34;IMG&#34; in the Damn_Vulnerable_C_Program, fuzzer was taking more time.</p>
+<p>Let take a bit more complex case, consider following code snippets from googleprojectzero:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/////////////////////////////////////////////////////////////////////////
+//
+// Author: Mateusz Jurczyk (mjurczyk@google.com)
+//
+// Copyright 2019 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the &#34;License&#34;);
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an &#34;AS IS&#34; BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+#include &lt;cstdint&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+
+int main() {
+  char buffer[44] = { /* zero padding */ };
+  fread(buffer, 1, sizeof(buffer) - 1, stdin);
+
+  if (memcmp(&amp;buffer[0], &#34;The quick brown fox &#34;, 20) != 0 ||
+      strncmp(&amp;buffer[20], &#34;jumps over &#34;, 11) != 0 ||
+      strcmp(&amp;buffer[31], &#34;the lazy dog&#34;) != 0) {
+    return 1;
+  }
+
+  uint64_t x = 0;
+  fread(&amp;x, sizeof(x), 1, stdin);
+  if (x != 0xCAFEBABECAFEBABE) {
+    return 1;
+  }
+
+  uint32_t y = 0;
+  fread(&amp;y, sizeof(y), 1, stdin);
+  if (y != 0xDEADC0DE) {
+    return 1;
+  }
+
+  uint16_t z = 0;
+  fread(&amp;z, sizeof(z), 1, stdin);
+
+  switch (z) {
+    case 0xBEEF:
+      break;
+
+    default:
+      return 1;
+  }
+
+  printf(&#34;Puzzle solved, congrats!\n&#34;);
+  return 0;
+}
+</code></pre></div>
+<ul>
+<li><strong>Original Source: </strong><a href="https://github.com/googleprojectzero/CompareCoverage/blob/master/demo/demo.cc" target="_blank" rel="noopener noreferrer">Google Project Zero CompareCoverage Demo</a></li>
+</ul>
+<p>If you look at this code, there are couple of things:</p>
+<ul>
+<li>There are couple of strncmp calls</li>
+<li>There are some large value comparisons like 0xCAFEBABECAFEBABE</li>
+<li>There are some switch cases too.</li>
+</ul>
+<h3 id="section-50-heading-2">How to solve such cases?</h3>
+<p>Fuzzer can take lot of time to solve these cases. There are multiple techniques and methods which are derived to solve such cases. AFL++ has many of these like <strong>CompCoverage,CMLLog, laf-intel</strong> etc. while discussing each and everything here will take significant amount of time, we will leave it for you to further research once you become more comfortable with fuzzers yourself.</p>
+<p>Here is a quick overview of each:</p>
+<h3 id="section-50-heading-3">LAF-Intel Split Comparisons</h3>
+<p>If take following code:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">if (input == 0xabad1dea) {
+  /* terribly buggy code */
+} else {
+  /* secure code */
+}
+</code></pre></div>
+<p>Instead of a byte comparison, it breaks down comparison in 4 single byte comparisons like below:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">if (input &gt;&gt; 24 == 0xab){
+  if ((input &amp; 0xff0000) &gt;&gt; 16 == 0xad) {
+    if ((input &amp; 0xff00) &gt;&gt; 8 == 0x1d) {
+      if ((input &amp; 0xff) == 0xea) {
+        /* terrible code */
+        goto end;
+      }
+    }
+  }
+}
+
+/* effective code */
+
+end:
+</code></pre></div>
+<p>Similarly if all the switch statements are transformed in to &#34;if else if&#34; kind of structure.</p>
+<p>This is implemented in LLVM, you can read more about it here: <a href="https://lafintel.wordpress.com/2016/08/15/circumventing-fuzzing-roadblocks-with-compiler-transformations/" target="_blank" rel="noopener noreferrer">https://lafintel.wordpress.com/2016/08/15/circumventing-fuzzing-roadblocks-with-compiler-transformations/</a></p>
+<p>AFL++ has few env variables to enable this feature. You can check available options here: <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.laf-intel.md" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.laf-intel.md</a></p>
+<h3 id="section-50-heading-4">Compare Coverage</h3>
+<p>This is another approach to solve above mentioned problem. Implemented in Honggfuzz. You can read more about it here: <a href="https://github.com/googleprojectzero/CompareCoverage" target="_blank" rel="noopener noreferrer">https://github.com/googleprojectzero/CompareCoverage</a></p>
+<h3 id="section-50-heading-5">Checksum - how to handle them?</h3>
+<p>Many software has checks to verify integrity of the files like say libpng. A fuzzer can not determine and calculate it by itself.</p>
+<p>Best approach is to disable checksum calculations in the software you are fuzzing. because anyway you won&#39;t find much of a bug with that code.</p>
+<h3 id="section-50-heading-6">Is it really needed to instrument all the files?</h3>
+<p>No, We can do selective instrumentation. You can either instrument selected code part or files. like for persistent mode we need to use <strong>__AFL_LOOP</strong>, for selective instrumentation, AFL++ offer multiple such directives like:</p>
+<p><strong>__AFL_COVERAGE()</strong></p>
+<p><strong>__AFL_COVERAGE_ON()</strong></p>
+<p><strong>__AFL_COVERAGE_OFF()</strong></p>
+<p><strong>__AFL_COVERAGE_DISCARD()</strong></p>
+<p><strong>__AFL_COVERAGE_SKIP()</strong> etc.</p>
+<p>You can use these directives to selectively instruction a project/program.</p>
+<p>Another option is to use <strong>AFL_LLVM_ALLOWLIST</strong> or <strong>AFL_LLVM_DENYLIST</strong> set with a filename which will contains name of the source files or functions which needs to be instrumented or excluded.</p>
+<p>Incorporate these advanced mutators into your fuzzing campaigns as target complexity increases.</p>
+<p>Reference: <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.instrument_list.md" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.instrument_list.md</a></p>
+<h3 id="section-50-heading-7">Other challenges?</h3>
+<ul>
+<li>More exhaustive list of challenges is present inside AFL++ dir, over here: <a href="https://github.com/AFLplusplus/fuzzer-challenges" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/fuzzer-challenges</a></li>
+<li>This link also has comparison data for fuzzers like afl++, honggfuzz, Libfuzzer, libafl etc.</li>
+</ul>
+<h3 id="section-50-heading-8">So which fuzzer is good?</h3>
+<ul>
+<li>If you are interested in more details about fuzzer benchmark, check fuzzbench here: <a href="https://www.fuzzbench.com/reports/2023-05-06-sample/index.html" target="_blank" rel="noopener noreferrer">https://www.fuzzbench.com/reports/2023-05-06-sample/index.html</a></li>
+</ul>
+
+
+      </section><section class="course-section" id="worked-notes-5"><div class="section-meta">ADDITIONAL ENGINEERING EXPLANATIONS</div><h2>Worked notes and a reusable practice target</h2><p>These additional notes explain the reasoning and reproducibility checks behind the examples. Commands referring to <code>lab/record_parser.c</code> use the independent FZ lab below, rather than the workshop target programs.</p><a class="button" href="independent-fz-lab.zip" download>Download independent FZ lab</a><details class="supplement"><summary>Read the additional worked explanations</summary><div class="supplement-body"><section class="course-section"><h3>Binary-only does not mean feedback-free</h3><p>When source is unavailable, dynamic instrumentation or emulation can provide feedback without rebuilding the target. AFL++ supports QEMU mode for Linux user-mode binaries and additional approaches such as FRIDA-based instrumentation. Static rewriting is another option for compatible binaries. These techniques differ in supported architectures, startup costs, loader assumptions and persistent-mode integration.</p><p>The first task is to run the binary correctly without fuzzing. Record architecture, bitness, endianness, interpreter, required libraries, working directory and arguments. A loader error is an environment problem, not a parser finding. Keep the binary hash and the root filesystem or dependency set used to run it.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>file ./target
+readelf -h ./target
+readelf -l ./target
+# After proving the normal command works:
+afl-fuzz -Q -V 300 -i corpus -o findings/binary -- ./target @@</code></pre></div><p>The command assumes an AFL++ build with a matching QEMU backend and a target accepting a testcase filename. An ordinary system qemu-user executable and AFL++’s feedback-enabled tracer are not interchangeable. Verify the backend installation and architecture support rather than assuming -Q can run every executable format.</p></section><section class="course-section"><h3>Cross-architecture execution and the runtime filesystem</h3><p>A cross-compiler produces instructions for another architecture; it does not make the host execute those instructions. User-mode emulation translates the program’s instructions and system-call boundary. A dynamically linked foreign binary also needs its expected loader and libraries. Endianness and ABI mismatches can produce confusing failures before any fuzzed bytes are processed.</p><p>Inspect the requested program interpreter from readelf. Locate a matching loader in the supplied sysroot or firmware filesystem, then test a known-good input under the appropriate emulator. Keep a record of the exact library search arrangement. Do not “fix” a loader error by adding arbitrary libraries from unrelated firmware images; that changes the tested program’s environment.</p><div class="table-scroll"><table><thead><tr><th>Observation</th><th>Possible explanation</th><th>What to verify</th></tr></thead><tbody><tr><td>Exec format error</td><td>Wrong architecture for direct execution</td><td>file output and emulator selection</td></tr><tr><td>Missing interpreter</td><td>Foreign dynamic loader unavailable</td><td>ELF interpreter path and sysroot</td></tr><tr><td>Immediate startup crash</td><td>ABI or dependency mismatch</td><td>Library versions and startup trace</td></tr><tr><td>Works natively, fails in emulation</td><td>Unsupported runtime assumption</td><td>Syscalls, threads, hardware dependencies</td></tr></tbody></table></div><p>A statically linked training binary reduces dependency problems but does not establish that a production dynamic binary behaves identically. Use it to learn the instrumentation path, then explicitly restore the real environment constraints when moving to a firmware or application target.</p></section><section class="course-section"><h3>Persistent binary instrumentation requires address discipline</h3><p>Binary persistent mode repeatedly re-enters a selected function or region. You must know its calling convention, input arguments, return behavior, global state and side effects. Choosing an address that happens to be near parsing is insufficient. Restoring registers does not necessarily reset heap allocations, global caches or file positions.</p><p>Use disassembly and a debugger to identify a stable entry boundary before configuring the engine. For position-independent executables and shared libraries, distinguish a static offset from a runtime virtual address. ASLR and loader placement can affect what an observed address means. Record the module base and the tool’s expected address format.</p><ul><li>Confirm input-buffer and length arguments at the chosen entry.</li><li>Identify one-time initialization that must already have happened.</li><li>Enumerate allocations and global mutations made by the routine.</li><li>Test repeated known inputs before fuzzing.</li><li>Keep a nonpersistent reproduction path for comparison.</li></ul><p>Persistent binary mode can provide substantial throughput improvements on suitable targets, but there is no universal safe entry address or register recipe. Use the backend’s exact documentation for the chosen revision. If you cannot establish a reset contract, the simpler full execution path remains the more trustworthy experiment.</p></section><section class="course-section"><h3>Dictionaries target tokens, not whole grammars</h3><p>A dictionary gives the mutator useful byte strings: file magic values, field names, keywords or delimiters. It can help cross exact comparisons that random bit flips rarely satisfy. It does not maintain length fields, nested structure, signatures or semantic relationships on its own.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code># fz.dict: AFL++ dictionary syntax
+magic=&quot;FZ&quot;
+short_len=&quot;\x01&quot;
+
+# Use the dictionary with a source-instrumented file target.
+afl-fuzz -V 300 -x lab/fz.dict -i corpus -o findings/dict \
+  -- ./build/fz_afl @@</code></pre></div><p>Build a small dictionary from the target’s real parsing checks and format definition. Adding thousands of unrelated strings can consume effort without improving reachability. Keep the dictionary version with the campaign, and compare useful coverage against a baseline using the same seeds and budget.</p><p>For the FZ format, the magic token helps preserve the first gate, but the one-byte length must still agree with the remaining payload in the correct build. A fuzzer can explore malformed lengths as well; whether that is useful depends on the property and the subsequent checks.</p></section><section class="course-section"><h3>CMPLog, split comparisons and hard constraints</h3><p>Comparison logging records values involved in comparisons and can help the engine propose inputs that satisfy them. In AFL++ source workflows, a dedicated CMPLog build is passed to the main campaign using -c. Keeping the normal build separate avoids paying the extra comparison-logging cost on every execution.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>afl-clang-fast -g -O1 lab/record_parser.c lab/file_target.c \
+  -o build/fz_normal
+AFL_LLVM_CMPLOG=1 afl-clang-fast -g -O1 \
+  lab/record_parser.c lab/file_target.c -o build/fz_cmplog
+afl-fuzz -V 300 -c ./build/fz_cmplog -i corpus -o findings/cmplog \
+  -- ./build/fz_normal @@</code></pre></div><p>Split-comparison instrumentation is another way to expose partial progress through a difficult check. Neither technique is a general solver for cryptographic integrity or arbitrary transformations. If the target hashes or compresses input before comparing it, the useful relationship may be much harder for the engine to infer.</p><p>For a checksum barrier, consider a structure-aware mutator that recomputes the checksum, or a clearly separated test build that bypasses only that outer check. A bypassed build tests downstream robustness under a modified assumption. Reproduce important findings against the original validation path or state the additional precondition honestly. Never turn a fuzzing-only bypass into production behavior.</p></section><section class="course-section"><h3>QASan and observations on prebuilt binaries</h3><p>Compiler ASan needs compiler instrumentation; a prebuilt executable does not gain those checks just because ASAN_OPTIONS is set. AFL++’s supported binary workflows include QASan integration in appropriate builds, with backend-specific requirements. Treat that integration as a separate observation mechanism and preserve the runtime used for both discovery and reproduction.</p><p>Begin by reproducing a known training boundary error under the binary instrumentation path. Confirm that the report is an actual memory-access diagnosis rather than an emulator startup failure. Native execution may not reproduce an error observed under a modified allocator or sanitizer environment, so compare the environments carefully before dismissing or escalating the finding.</p><p>Static rewriting tools can inject feedback into compatible binaries, sometimes with different overhead from emulation. They have limitations around code discovery, indirect branches, packed code, unusual instructions and relocations. A rewritten executable that starts is not enough; verify representative behavior and compare output with the original. Keep the original binary immutable and record the rewriting tool and options.</p></section><section class="course-section"><h3>Network services: isolate the parser before the socket</h3><p>A server often mixes networking, connection state, framing, parsing and business logic. Directly fuzzing a live socket adds scheduling, retries and delivery behavior that can overwhelm a simple coverage-guided setup. If the request parser can be called as a library, a buffer-based harness is usually a clearer starting boundary.</p><p>If the application is deeply tied to socket calls, desocketing or interposition can redirect reads and writes to deterministic local input. This is a harness technique, not a complete network model. A shim may need to simulate accept, recv, send, connection closure and multiple reads. A request split across reads can exercise different code from one delivered in a single buffer.</p><div class="table-scroll"><table><thead><tr><th>Boundary</th><th>What it tests well</th><th>What it may omit</th></tr></thead><tbody><tr><td>Parser callback</td><td>Syntax and decoding</td><td>Session transitions and transport framing</td></tr><tr><td>Desocketed process</td><td>Application request path</td><td>Real timing and kernel socket behavior</td></tr><tr><td>Stateful protocol harness</td><td>Message sequences</td><td>Full system deployment behavior</td></tr><tr><td>Live service test</td><td>End-to-end integration</td><td>High-rate deterministic feedback may be harder</td></tr></tbody></table></div><p>A useful sequence harness can encode a list of messages and chunk boundaries in the testcase. Ensure replay reconstructs the same sequence, and reset connection state between independent sessions. Do not include real external services in a tight fuzz loop unless the test design explicitly requires and controls them.</p></section><section class="course-section"><h3>Troubleshoot reachability before tuning</h3><p>When discovery plateaus, inspect which gate stops useful inputs. It may be a magic value, a length relationship, a compressed envelope, an authentication phase or a missing hardware dependency. Each needs a different response. A dictionary addresses tokens; a better seed addresses existing structure; a custom mutator addresses relationships; a different harness may remove irrelevant startup work.</p><p>Avoid interpreting raw throughput as evidence that the architecture is correct. A foreign binary that exits immediately because it cannot open a configuration file can be very fast. Validate behavior at every new layer: native target, emulator, feedback backend, sanitizer, and persistent entry. Keeping these checks separate makes failures much easier to localize.</p></section></div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://aflplus.plus/docs/fuzzing_binary-only_targets/" target="_blank" rel="noopener noreferrer">AFL++ binary-only targets</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>Before tuning the engine, it helps to identify the barrier. A missing loader, an exact token check and a stateful protocol are different problems and need different approaches.</p></section><label class="complete"><input type="checkbox" data-module="4"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-04.html"><small>Previous chapter</small><span>What makes a good fuzzing harness</span></a><a href="lesson-06.html"><small>Next chapter</small><span>Making sense of a crash</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

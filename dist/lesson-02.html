@@ -1,0 +1,716 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>How mutation &amp; coverage guide a fuzzer · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">FOUNDATIONS</span><p class="lesson-number">CHAPTER 02 / 10</p><details class="chapter-toc" open><summary>In this chapter · 12 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-11">Dumb fuzzers</a><a href="#section-12" class="toc-exercise">Worked example 2</a><a href="#section-13">Example 2 walkthrough</a><a href="#section-14">Mutation/Generation fuzzers</a><a href="#section-15">Coverage guided fuzzers</a><a href="#section-16">Coverage-Guided Fuzzing Workflow</a><a href="#section-17">AFL vs AFL++</a><a href="#section-18">Fuzzer Internals</a><a href="#section-19">Fuzzing with AFL++</a><a href="#section-20">Compiler Wrapper Comparison</a><a href="#section-21">Compiler Sanitizers and AFL++ Flags</a><a href="#section-23">How the AFL++ tools fit together</a><a href="#worked-notes-2">Additional worked explanations</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Fuzzing mechanics</div><h1>How mutation &amp; coverage guide a fuzzer</h1><p class="reader-lede">Here I explain the feedback loop behind fuzzing: how inputs are changed, how execution is observed, and why some inputs are kept for further exploration. I also unpack AFL++ instrumentation and the role of sanitizers.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Blind mutation versus generation and coverage-guided mutation</li><li>Basic blocks, feedback maps, queue selection and execution models</li><li>Compiler wrappers and the different failures sanitizers can observe</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-11"><div class="section-meta">EXPLANATION</div><h2>Dumb fuzzers</h2>
+        <p><strong>Generates and processes random inputs.</strong></p>
+<ul>
+<li><strong>Fuzzer</strong> - Unaware of program paths/input file format.</li>
+<li><strong>User</strong> - No understanding of file format/network protocol is required.</li>
+<li>Can take significant amount of time (depending up on your luck).</li>
+<li>Random input</li>
+<li>no matter how much user knows, fuzzer will always generate random inputs.</li>
+</ul>
+<p><strong>Example:</strong> radamsa How to install?</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://gitlab.com/akihe/radamsa.git &amp;&amp; cd radamsa &amp;&amp; make &amp;&amp; sudo make install
+</code></pre></div>
+<p>This will install radamsa on your system. We can generate a simple input by following:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">echo &#34;test&#34; | radamsa
+</code></pre></div>
+<p>Let&#39;s fuzz a simple program with this to understand it better: <a href="https://github.com/hardik05/Damn_Vulnerable_C_Program" target="_blank" rel="noopener noreferrer">https://github.com/hardik05/Damn_Vulnerable_C_Program</a></p>
+<p>You need to be lucky to find bugs in complex program with these fuzzers as they generate completely random inputs and you program can discard them.</p>
+
+
+      </section><section class="course-section" id="section-12"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 2: A Radamsa mutation campaign</h2>
+        <h3 id="section-12-heading-1">Radamsa Dumb Fuzzing &amp; Automation</h3>
+<p><strong>What this example demonstrates:</strong> Learn how to automate dumb fuzzing using Radamsa and monitor crashes.<br><strong>Time:</strong> 30 Minutes</p>
+<h4 id="section-12-heading-2">Instructions</h4>
+<p>Write a simple script that generates random mutated inputs using Radamsa and feeds them to the sample C program. It should automatically save any crashing input in a <code>crashes/</code> directory.</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">/*
+Author: Hardik Shah
+Email: hardik05@gmail.com
+Web: http://hardik05.wordpress.com
+*/
+
+//a vulnerable c program to explain common vulnerability types
+//fuzz with AFL
+
+#include&lt;stdio.h&gt;
+#include&lt;stdlib.h&gt;
+#include&lt;string.h&gt;
+
+struct Image
+{
+	char header[4];
+	int width;
+	int height;
+	char data[10];
+};
+
+void stack_operation(){
+	char buff[0x1000];
+	while(1){
+		stack_operation();
+	}
+}
+
+int ProcessImage(char* filename){
+	FILE *fp;
+	struct Image img;
+
+	fp = fopen(filename,&#34;r&#34;);            
+
+	if(fp == NULL)
+	{
+		printf(&#34;\nCan&#39;t open file or file doesn&#39;t exist.\r\n&#34;);
+		exit(0);
+	}
+
+	while(fread(&amp;img,sizeof(img),1,fp)&gt;0)
+	{
+		//if(strcmp(img.header,&#34;IMG&#34;)==0)
+		//{
+			printf(&#34;\n\tHeader\twidth\theight\tdata\t\r\n&#34;);
+
+			printf(&#34;\n\t%s\t%d\t%d\t%s\r\n&#34;,img.header,img.width,img.height,img.data);
+
+			//integer overflow signed overflow: INT_MAX + 1 is undefined behavior
+			//do not assume portable signed wraparound
+			//will cause very large/small memory allocation.
+			int size1 = img.width + img.height;
+			char* buff1=(char*)malloc(size1);
+
+			//heap buffer overflow
+			memcpy(buff1,img.data,sizeof(img.data));
+			free(buff1);
+			//double free	
+			if (size1 % 2 == 0){
+				free(buff1);
+			}
+			else{
+				//use after free
+				if(size1 % 3 == 0){
+					buff1[0]=&#39;a&#39;;
+				}
+			}
+
+			//integer underflow 0-1=-1
+			//negative so will cause very large memory allocation
+			int size2 = img.width - img.height+100;
+			//printf(&#34;Size1:%d&#34;,size1);
+			char* buff2=(char*)malloc(size2);
+
+			//heap buffer overflow
+			memcpy(buff2,img.data,sizeof(img.data));
+
+			//divide by zero
+			int size3= img.width/img.height;
+			//printf(&#34;Size2:%d&#34;,size3);
+
+			char buff3[10];
+			char* buff4 =(char*)malloc(size3);
+			memcpy(buff4,img.data,sizeof(img.data));
+
+			//OOBR read bytes past stack/heap buffer
+			char OOBR = buff3[size3];
+			char OOBR_heap = buff4[size3];
+
+			//OOBW write bytes past stack/heap buffer
+			buff3[size3]=&#39;c&#39;;
+			buff4[size3]=&#39;c&#39;;
+
+			if(size3&gt;10){
+				//memory leak here
+				buff4=0;
+			}
+			else{
+				free(buff4);
+			}
+			int size4 = img.width * img.height;
+			if(size4 % 2 == 0){
+				//stack exhaustion here
+				stack_operation();
+			}
+			else{
+				//heap exhaustion here
+				char *buff5;
+				do{
+				buff5 = (char*)malloc(size4);
+				}while(buff5);
+			}
+			free(buff2);
+		//}
+		//else
+		//	printf(&#34;invalid header\r\n&#34;);
+
+	}
+	fclose(fp);
+	return 0;
+}
+
+int main(int argc,char **argv)
+{
+	if (argc &lt; 2) {
+    		fprintf(stderr, &#34;no input file\n&#34;);
+    		exit(-1);
+  	}
+	ProcessImage(argv[1]);
+	return 0;
+}
+</code></pre></div>
+
+
+      </section><section class="course-section solution-section" id="section-13"><div class="section-meta">WALKTHROUGH</div><h2>Example 2 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"># Navigate to the exercise directory
+cd ~/fuzzing_training/excercises/radamsa
+
+# 1. Compile target without instrumentation
+gcc -O0 -g imgRead.c -o imgRead_radamsa
+
+# 2. Prepare seed input and crash storage directories
+mkdir -p in crashes
+echo -ne &#34;IMG\x01\x00\x00\x00\x02\x00\x00\x00AAAAAAAAAA&#34; &gt; in/1.img
+
+# 3. Launch the dumb fuzzing loop with Radamsa
+counter=1
+while true
+do
+	radamsa &#34;in/1.img&#34; &gt; fuzz.img
+	echo &#34;Processing test case: $counter&#34;
+	counter=$((counter+1))
+	./imgRead_radamsa fuzz.img &gt; /dev/null 2&gt;&amp;1
+	test $? -ne 0 &amp;&amp; echo &#34;Crashed...&#34; &amp;&amp; cp fuzz.img crashes/fuzz_$counter.img
+done
+</code></pre></div>
+
+
+      </div></details></section><section class="course-section" id="section-14"><div class="section-meta">EXPLANATION</div><h2>Mutation/Generation fuzzers</h2>
+        <p><strong>Generate and process input based on predefined templates.</strong></p>
+<ul>
+<li><strong>Fuzzer</strong> - Unaware of program paths but can generate input files based on given template.</li>
+<li><strong>User</strong> - Requires understanding of the input file or protocol.</li>
+<li>Dependent on the user&#39;s knowledge and can create templates.</li>
+</ul>
+<p><strong>Example:</strong> Peach, Sulley, boofuzz.</p>
+<p>BooFuzz is a fork of Sulley. It can be downloaded <a href="https://github.com/jtpereyda/boofuzz" target="_blank" rel="noopener noreferrer">here</a>, although it is outside the focus of these notes.</p>
+<p>You can find bugs but need to do work on understanding and generating file templates or network protocol structure. A Simple HTTP fuzzers is shown below: <img src="img/70fecd44740e5031.png" alt="BooFuzz" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: BooFuzz" width="862" height="865"></p>
+
+
+      </section><section class="course-section" id="section-15"><div class="section-meta">EXPLANATION</div><h2>Coverage guided fuzzers</h2>
+        <h3 id="section-15-heading-1">What are they?</h3>
+<p>Monitors program execution using compile-time or runtime instrumentation and can generate new input files based on the paths taken.</p>
+<h4 id="section-15-heading-2">Fuzzer</h4>
+<ul>
+<li>Aware of executed program paths and can change input based on that.</li>
+</ul>
+<h4 id="section-15-heading-3">User</h4>
+<ul>
+<li>Knowledge of program paths or file formats is not required.</li>
+<li>Requires minimal user intervention, fuzzer can handle input generation based on coverage data.</li>
+<li>Mutates files and checks for new code path coverage/crash</li>
+<li><strong>New Code path -&gt; Add to Queue</strong></li>
+<li><strong>Crash -&gt; Save the input</strong><img src="img/40c8d41ffbe503e1_light.svg" alt="Coverage-Guided Fuzzing Feedback Loop" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Coverage-Guided Fuzzing Feedback Loop" width="1000" height="505"></li>
+</ul>
+<h3 id="section-15-heading-4">Examples</h3>
+<ul>
+<li>AFL, AFL++, Honggfuzz, Libfuzzer</li>
+<li>These fuzzers are highly useful and successful in finding bugs.</li>
+</ul>
+<h3 id="section-15-heading-5">Interesting Case Study: Pulling JPEGs out of Thin Air</h3>
+<ul>
+<li><strong>Pulling JPEGs out of thin air: </strong><a href="https://lcamtuf.blogspot.com/2014/11/pulling-jpegs-out-of-thin-air.html" target="_blank" rel="noopener noreferrer">Lcamtuf&#39;s Blog</a></li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir in_dir
+echo &#39;hello&#39; &gt;in_dir/hello
+./afl-fuzz -i in_dir -o out_dir ./jpeg-9a/djpeg
+</code></pre></div>
+<h3 id="section-15-heading-6">Basic blocks, Instrumentation and Code Coverage</h3>
+<h4 id="section-15-heading-7">1. Basic block</h4>
+<p>A program is a collection of basic blocks performing multiple operations.</p>
+<ul>
+<li>Consecutive lines of code with <em>no branches.</em> (code before program has to select a path/after taking a new path.)</li>
+<li><strong>Entry point</strong> – control comes to this basic block.</li>
+<li><strong>Exit point</strong> – control goes to another basic block.</li>
+</ul>
+<p>Consider the following source code containing three distinct basic blocks:</p>
+<p><img src="img/8e37ef0b3be2e893.png" alt="Basic Blocks Highlighted in C Source Code" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Basic Blocks Highlighted in C Source Code" width="273" height="364"></p>
+<p>How these three basic blocks are represented as a Control Flow Graph (CFG) in IDA Pro:</p>
+<p><img src="img/14b6132a28e9add8.png" alt="Control Flow Graph in IDA Pro" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Control Flow Graph in IDA Pro" width="655" height="910"></p>
+<h4 id="section-15-heading-8">2. Code Coverage</h4>
+<ul>
+<li>A metric indicating the code covered by an input.</li>
+<li>Higher code coverage increases the probability of finding bugs.</li>
+</ul>
+<p>How coverage-guided fuzzers instrument basic block transitions (edges) to track execution coverage:</p>
+<p><img src="img/97979f576052e1e5_light.svg" alt="Basic Blocks, CFG and AFL++ Edge Coverage" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Basic Blocks, CFG and AFL++ Edge Coverage" width="1000" height="505"></p>
+<aside class="source-note"><p> **Quick exercise - Check Damn vulnerable C program for code coverage and why having comprehensive coverage improves bug finding capabilities.** </p>
+</aside>
+<h4 id="section-15-heading-9">3. Instrumentation?</h4>
+<p>Tracing program execution at runtime to check what code paths are being taken.</p>
+<h4 id="section-15-heading-10">If source code is available.</h4>
+<ul>
+<li><strong>Basic Method</strong> - add printf in the code and debug.(not useful for fuzzing)</li>
+</ul>
+<p><img src="img/5dce85a4782b86a4.png" alt="basic instrumentation" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: basic instrumentation" width="421" height="311"></p>
+<ul>
+<li>Does not provide much data</li>
+<li>Need to do manual work.</li>
+<li><strong>Compile time instrumentation</strong> - Adds instrumentation code at compile time. (used by AFL++/Honggfuzz/libfuzzer when source code is available)</li>
+</ul>
+<p><img src="img/c86ab442cf237e7e.png" alt="compile time instrumentation" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: compile time instrumentation" width="752" height="1073"></p>
+<ul>
+<li>Can automate things like coverage measurement</li>
+<li>Removes manual efforts.</li>
+</ul>
+<h4 id="section-15-heading-11">If source code is not available.</h4>
+<ul>
+<li><strong>Runtime instrumentation</strong> - Used when source code is not available.</li>
+</ul>
+<p><img src="img/d9bce34519bb20de_light.svg" alt="Runtime Dynamic Binary Instrumentation Architecture" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Runtime Dynamic Binary Instrumentation Architecture" width="1000" height="505"></p>
+<ul>
+<li>Adds instrumentation code at runtime.</li>
+<li>Mostly used on Windows, DynamoRio/Intel Pin tools etc.</li>
+</ul>
+
+
+      </section><section class="course-section" id="section-16"><div class="section-meta">EXPLANATION</div><h2>Coverage-Guided Fuzzing Workflow</h2>
+        <p><img src="img/85ba1afbbac9ac81_light.svg" alt="Coverage-Guided Fuzzing Lifecycle" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: Coverage-Guided Fuzzing Lifecycle" width="1000" height="505"></p>
+<h3 id="section-16-heading-1">Target Selection</h3>
+<h4 id="section-16-heading-2">Target Selection</h4>
+<ul>
+<li>New software - Can find bugs but need to research a bit.</li>
+<li>New Feature - Can find bugs.</li>
+<li>Bug bounty - Can earn money.</li>
+<li>Popular software - Fame?</li>
+<li>Any other criteria- you decide! You need to make a choice and select a software you want to fuzz.</li>
+</ul>
+<h3 id="section-16-heading-3">Corpus Collection</h3>
+<h4 id="section-16-heading-4">Initial Input Corpus</h4>
+<ul>
+<li>A high-quality corpus helps to discover paths in short amount of time.</li>
+<li>Use regression/test case corpus if available for the software/libs.</li>
+</ul>
+<p>Example:</p>
+<ul>
+<li><strong>Image file corpus</strong> -&gt; <a href="https://lcamtuf.coredump.cx/afl/demo/" target="_blank" rel="noopener noreferrer">https://lcamtuf.coredump.cx/afl/demo/</a></li>
+<li><strong>Multimedia file corpus</strong> -&gt; <a href="http://samples.ffmpeg.org/" target="_blank" rel="noopener noreferrer">http://samples.ffmpeg.org/</a></li>
+<li><strong>Others</strong> -&gt; Search github/google</li>
+</ul>
+<h3 id="section-16-heading-5">Corpus Minimization</h3>
+<h4 id="section-16-heading-6">Corpus Minimization</h4>
+<p>Why do we need to Minimize input corpus?</p>
+<ul>
+<li>Filter out files that do not result in new paths.</li>
+<li>Filter out large files.</li>
+</ul>
+<p>How?</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cmin -i input -o mininput -- ./program @@
+</code></pre></div>
+<h3 id="section-16-heading-7">Execution</h3>
+<h4 id="section-16-heading-8">Find Vulnerabilities</h4>
+<ul>
+<li>Competition is huge!</li>
+<li>Remember that others are also fuzzing and looking for bugs.</li>
+</ul>
+<h3 id="section-16-heading-9">Root Cause Analysis</h3>
+<h4 id="section-16-heading-10">Root Cause Analysis</h4>
+<p>Analyzing a Crash</p>
+<ul>
+<li>Which <strong>Field</strong> in file?</li>
+<li>What <strong>Value</strong> in the field?</li>
+<li>Which <strong>Condition</strong> in program? -&gt; <strong>=&gt;VULNERABILITY&lt;=</strong> We will discuss them in a separate section later on.</li>
+</ul>
+<h3 id="section-16-heading-11">Crash Triage</h3>
+<h4 id="section-16-heading-12">Crash Triage</h4>
+<p>Manual analysis is feasible for a a few crashes, but what if we find hundred or thousands of crashes?</p>
+<ul>
+<li>Many may be duplicate? We will waste significant amount of time in analyzing them.</li>
+<li>How to Triage them?</li>
+<li>That&#39;s called crash triage.</li>
+</ul>
+<p>There are multiple tools available like:</p>
+<p><strong>Crashwalk, atriage, afl-collect</strong> We will discuss them in a separate section later on.</p>
+<h3 id="section-16-heading-13">Test case minimization</h3>
+<h4 id="section-16-heading-14">Test Case Minimization</h4>
+<ul>
+<li>If you got a crash, you need to identify exact location in the file.</li>
+<li>If file is huge, this posses a challenge.</li>
+<li>For this we use afl-tmin which will minimize test case.</li>
+</ul>
+<p>How?</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ ./afl-tmin -i test_case -o minimized_case -- /path/to/program &lt;program options&gt;
+</code></pre></div>
+
+
+      </section><section class="course-section" id="section-17"><div class="section-meta">EXPLANATION</div><h2>AFL vs AFL++</h2>
+        <h3 id="section-17-heading-1">What is AFL?</h3>
+<ul>
+<li>American Fuzzy Lop</li>
+<li>Created by Michael Zelwaski</li>
+<li>A fuzzer utilizing an instrumentation-guided genetic algorithm.</li>
+<li>Highly effective at discovering bugs in software</li>
+<li>Includes a suite of utilities:<strong>afl-cc,afl-c++, afl-fuzz, afl-cmin, afl-tmin, afl-showmap etc..</strong></li>
+<li>Fork server/Persistent mode.</li>
+<li>Mutate the files based on multiple strategies.<strong>Bitflip, byteflip, havoc, splice etc.</strong></li>
+<li>Not under active development now.</li>
+</ul>
+<h3 id="section-17-heading-2">What is AFL++</h3>
+<ul>
+<li>A fork of AFL incorporating all the best feature and technologies developed in last few years.</li>
+<li>Offer multiple mutators like MOpt, Honggfuzz, Radamsa, Custom mutators and configurations</li>
+<li>Multiple power schedulers</li>
+<li>Compare Coverage</li>
+<li>Multiple source code instrumentation modules like LLVM mode, GCC plugin etc.</li>
+<li>Multiple binary code instrumentation modules like QEMU mode, Unicorn mode, QBDI mode.</li>
+<li>Multiple Helper libraries like libtokencap, libdislocater, libcompcov</li>
+</ul>
+<p>The examples in these notes primarily use AFL++.</p>
+
+
+      </section><section class="course-section" id="section-18"><div class="section-meta">EXPLANATION</div><h2>Fuzzer Internals</h2>
+        <h3 id="section-18-heading-1">How Coverage-Guided Fuzzers Work</h3>
+<h4 id="section-18-heading-2">1. Program Flow Tracking</h4>
+<ul>
+<li>Adds compile-time instrumentation.</li>
+<li>Provides compiler wrappers to inject instrumentation: <strong>afl-cc, afl-c++, afl-gcc,afl-g++, afl-clang, afl-clang++, afl-clang-fast, afl-clang-fast++</strong></li>
+<li>Instruments each basic block</li>
+<li>Each basic block will have a unique random id.</li>
+<li>a callback function <strong>_afl_maybe_log</strong> will be added to each basic block.</li>
+<li>a shared bitmap will be used to trace block hit count which is done by assembly equivalent of the following pseudo code:</li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">cur_location = &lt;COMPILE_TIME_RANDOM &gt;;
+shared_mem[cur_location ^ prev_location ]++;
+prev_location = cur_location &gt;&gt; 1;
+A → B →C → D → E vs  A → B → D → C → E
+</code></pre></div>
+<p>Reference:</p>
+<ul>
+<li><a href="https://github.com/Hypersonic/afl-dispatch/blob/master/afl_maybe_log.s" target="_blank" rel="noopener noreferrer">https://github.com/Hypersonic/afl-dispatch/blob/master/afl_maybe_log.s</a></li>
+<li><a href="https://mem2019.github.io/jekyll/update/2019/08/09/AFL-Fuzzer-Notes-1.html#:~:text=At%20this%20point%20the%20shared,instance%20is%20needed%20for%20fuzzing." target="_blank" rel="noopener noreferrer">https://mem2019.github.io/jekyll/update/2019/08/09/AFL-Fuzzer-Notes-1.html#:~:text=At%20this%20point%20the%20shared,instance%20is%20needed%20for%20fuzzing.</a></li>
+</ul>
+<h4 id="section-18-heading-3">How does it look like in IDA</h4>
+<p><img src="img/b5c07b74871f2733.gif" alt="how afl works" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: how afl works" width="752" height="1073"></p>
+<h3 id="section-18-heading-4">2. Fuzzing Strategies</h3>
+<div class="table-scroll"><table>
+<tr><td colspan="1" rowspan="1"><p><strong>Common Fuzzing Strategy</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Details</strong></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Bit Flip</strong></p>
+</td><td colspan="1" rowspan="1"><p>Flips a bit (e.g., 1 becomes 0), 0 becomes 1 - this can be done in steps of 1/1,2/1,4/1,8/8 ....32/8 (same strategy will be used for byte flip as well)</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Byte Flip</strong></p>
+</td><td colspan="1" rowspan="1"><p>Flips a byte - this can be done in steps of 1/1,2/1,4/1,8/8 ....32/8</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Arithmetic</strong></p>
+</td><td colspan="1" rowspan="1"><p>Random arithmetic like addition/subtraction of random values</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Havoc</strong></p>
+</td><td colspan="1" rowspan="1"><p>Random strategy - anythings from bit/bytes/interest/splice/addition/subtraction</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Dictionary</strong></p>
+</td><td colspan="1" rowspan="1"><p>User provided dictionary or auto discovered tokens.</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Interest</strong></p>
+</td><td colspan="1" rowspan="1"><p>Replace content in original file with interesting values like: 0xff,0x7f etc – 8/8,16/8..</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Splice</strong></p>
+</td><td colspan="1" rowspan="1"><p>Splits and combines two or more files to get a new file.</p>
+</td></tr>
+</table></div>
+<p><strong>Reference:</strong></p>
+<ul>
+<li><a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/src/afl-fuzz-one.c" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/src/afl-fuzz-one.c</a></li>
+<li><a href="https://github.com/google/AFL/blob/master/docs/technical_details.txt" target="_blank" rel="noopener noreferrer">https://github.com/google/AFL/blob/master/docs/technical_details.txt</a></li>
+</ul>
+<h3 id="section-18-heading-5">3. Operating Modes</h3>
+<p>AFL++ supports multiple execution modes to balance instrumentation depth with execution throughput:</p>
+<p><img src="img/ae03f4c245450c82_light.svg" alt="AFL++ Execution Modes: Fork Server vs Persistent Mode" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: AFL++ Execution Modes: Fork Server vs Persistent Mode" width="1000" height="505"></p>
+<h4 id="section-18-heading-6">1. Fork Server Mode</h4>
+<p>The architecture of the classic AFL forkserver mechanism is illustrated below:</p>
+<p><img src="img/31878ac4d938cd26.webp" alt="AFL Fork Server Architecture Visualization" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: AFL Fork Server Architecture Visualization"></p>
+<ul>
+<li><strong>Image Credit: </strong><a href="https://barro.github.io/2018/06/afl-fuzz-on-different-file-systems/" target="_blank" rel="noopener noreferrer">AFL Fuzz on Different Filesystems (Barro)</a></li>
+</ul>
+<h4 id="section-18-heading-7">How it works?</h4>
+<ul>
+<li>Stop at main().</li>
+<li>Uses fork to create clone of the program.</li>
+<li>Process input and create another clone.</li>
+<li>Reduces program initialization time and thus offer speed improvements.</li>
+<li>AFL++ by default works in fork server mode.</li>
+</ul>
+<h4 id="section-18-heading-8">Issues with it?</h4>
+<ul>
+<li>It tracks entire binary execution.</li>
+<li>Performance intensive.</li>
+<li>If we are fuzzing an image processing software which supports file formats like <strong>BMP,JPEG,GIF,TIFF and other files</strong> but we only want to fuzz say BMP or TIFF file then this mode doesn&#39;t offer support for them. It will track entire binary execution.</li>
+</ul>
+<h4 id="section-18-heading-9">2. Persistent Mode</h4>
+<ul>
+<li>This mode is used when we don&#39;t want to track entire binary execution but instead want to focus on selected program module or code parts i.e in an image processing software which support <strong>BMP,JPEG,GIF,TIFF and other files</strong>, we only want to fuzz BMP or TIFF.</li>
+<li>This mode offers significant performance improvements as it doesn&#39;t track all the code path but instead focuses on selected code paths only.</li>
+<li>Eliminates the need to kill the child process after each run.</li>
+<li>Uses in process Fuzzing.</li>
+<li>Need to write a <strong>harness program</strong>,something like below: <img src="img/7d1e3769534e2f21.png" alt="harness" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: harness" width="812" height="315"></li>
+</ul>
+<p>This is highly useful when you want to fuzz a selected part of the program.</p>
+<p><strong>Reference:</strong></p>
+<ul>
+<li><a href="https://lcamtuf.blogspot.com/2014/10/fuzzing-binaries-without-execve.html" target="_blank" rel="noopener noreferrer">Fuzzing binaries without execve</a></li>
+<li><a href="https://lcamtuf.blogspot.com/2015/06/new-in-afl-persistent-mode.html" target="_blank" rel="noopener noreferrer">New in AFL: Persistent mode</a></li>
+</ul>
+
+
+      </section><section class="course-section" id="section-19"><div class="section-meta">EXPLANATION</div><h2>Fuzzing with AFL++</h2>
+        <h3 id="section-19-heading-1">Fuzzing Workflow</h3>
+<p>Instrument and compile the code so that AFL++ can trace the coverage information and accordingly changes input. Also we can use multiple sanitizers which can help us in quickly identifying bugs in the code which otherwise would not crash or crash at later stage. Following are the steps we need to take when we want to fuzz any program with AFL++:</p>
+<p><img src="img/d22341f789520550.png" alt="fuzzing program" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: fuzzing program" width="1866" height="723"></p>
+<h3 id="section-19-heading-2">1. Compilation</h3>
+<p>AFL++ offers multiple compiler wrapper which can instrument the code and provides compiled binaries so that we can fuzz it using AFL++. We can use multiple compile time options as well sanitizers. Following are available wrapper options:</p>
+<div class="table-scroll"><table>
+<tr><td colspan="1" rowspan="1"><p><strong>Programming language</strong></p>
+</td><td colspan="1" rowspan="1"><p><strong>Available compilers</strong></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>C Code</strong></p>
+</td><td colspan="1" rowspan="1"><p>use afl-gcc/afl-gcc-fast/afl-clang/afl-clang-fast/afl-lto/afl-clang-lto</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>C++ Code</strong></p>
+</td><td colspan="1" rowspan="1"><p>use afl-g++/afl-g++-fast/afl-clang++/afl-clang-fast++/afl-lto++/afl-clang-lto++</p>
+</td></tr>
+<tr><td colspan="2" rowspan="1"><p>Alternatively, you can use the generic wrapper <strong>afl-cc / afl-c++</strong>, which automatically detects and selects the best available compiler wrapper on your host.</p>
+</td><td colspan="1" rowspan="1"></td></tr>
+</table></div>
+<p>Following are available instrumentation and sanitizer options with each wrapper: <img src="img/a971330fd7829a18.png" alt="instrumentation options" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: instrumentation options" width="1853" height="563"></p>
+<p>Source: <a href="https://aflplus.plus/docs/" target="_blank" rel="noopener noreferrer">https://aflplus.plus/docs/</a></p>
+<p>Generates an instrumented binary which can be used by AFL++ to trace coverage information.</p>
+<h3 id="section-19-heading-3">2. Corpus Collection</h3>
+<p>We need to collect initial corpus which will be used as a starting point to fuzz the program.</p>
+<h3 id="section-19-heading-4">3. Corpus Minimization</h3>
+<p>Remove duplicate files which are triggering same code paths. This will save significant amount of time otherwise fuzzer will keep going to same code paths.</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-cmin -T all -i &lt;corpus dir&gt; -o &lt;minimized corpus dir&gt; -m none -- instrumented_program @@ &lt;other arguments&gt;
+</code></pre></div>
+<h3 id="section-19-heading-5">4. Fuzzing Execution (afl-fuzz)</h3>
+<p>Execute the fuzzer. <strong>Syntax:</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"> afl-fuzz -i &lt;InputCorpus Dir&gt; -o &lt;Output Dir&gt; -m none -- &lt;instrumented program&gt; &lt;program arguments&gt; @@ &lt;other program arguments&gt;
+</code></pre></div>
+<p><strong>Output Dir</strong> - will save all the crashes,hangs and fuzzer stats.</p>
+<p><strong>@@</strong> - will be replaced with the input file name (<code>.cur_input</code>) at runtime by the fuzzer.</p>
+<p><strong>-m none</strong> - we don&#39;t want any memory limit for the program.</p>
+<p><strong>Sample Command to fuzz Damn Vulnerable C Program:</strong></p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash"> afl-fuzz -i in -o out -m none -- imgRead_afl @@
+</code></pre></div>
+<h3 id="section-19-heading-6">5. Crash Triage</h3>
+<p>Crash triage is essential because an extended fuzzing campaign can generate hundreds or thousands of unique crash files. We need to remove duplicate crashes so that we can focus on what is important.</p>
+<h3 id="section-19-heading-7">6. Test Case Minimization</h3>
+<p>If crash file is too big, it will be difficult to analyse it. We can minimize it if needed. This is an optional step.</p>
+<h3 id="section-19-heading-8">7. Root Cause Analysis</h3>
+<p>After we found the crash, we need to check if it&#39;s exploitable or not. This will require debugging.</p>
+<h3 id="section-19-heading-9">8. Reporting</h3>
+<p>We can report issues to multiple vendors, so that they can fix it.</p>
+<p>Vendor can provide bug bounty depending on their program.</p>
+<p>Few of the vendors are:</p>
+<ul>
+<li>Microsoft</li>
+<li>ZDI</li>
+<li>IBB</li>
+<li>Hackerone</li>
+<li>Others</li>
+</ul>
+
+
+      </section><section class="course-section" id="section-20"><div class="section-meta">EXPLANATION</div><h2>Compiler Wrapper Comparison</h2><aside class="editor-note"><strong>Compiler version note</strong><p>Current AFL++ documentation uses afl-cc with LTO, LLVM, or GCC_PLUGIN instrumentation. Legacy afl-gcc / afl-clang wrappers have been removed from current AFL++. Use afl-clang-fast, afl-clang-lto, or afl-gcc-fast as appropriate, and verify with afl-cc -hh. Some workshop commands retain the names used by the lab image.</p></aside>
+        <p>Each compiler comes with their own pros and cons, here are few of them:</p>
+<h3 id="section-20-heading-1">Comparison</h3>
+<h4 id="section-20-heading-2">afl-clang-lto/afl-clang-lto++</h4>
+<p><strong>Pros</strong></p>
+<ul>
+<li>Guaranteed collision-free</li>
+<li>link time optimization</li>
+<li>requires LLVM11 or higher</li>
+<li>binary will run faster</li>
+<li>auto dictionary feature</li>
+</ul>
+<p><strong>Cons</strong></p>
+<ul>
+<li>sometimes will not work</li>
+<li>Compile time is higher compared to other options for example ImageMagick will take 45 mins to 1 hour or more with this option depending on system configuration.</li>
+</ul>
+<p><strong>Reference:</strong><a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.lto.md" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.lto.md</a></p>
+<h4 id="section-20-heading-3">afl-clang-fast/afl-clang-fast++</h4>
+<p><strong>Pros</strong></p>
+<ul>
+<li>Compiler-level instrumentation.</li>
+<li>better than binary rewriting method (used by afl-gcc and afl-clang) as compiler can make certain optimizations.</li>
+<li>CPU independent</li>
+<li>Supports multiple options for code coverage, ngram etc.</li>
+<li>Dict2file, shared memory support</li>
+</ul>
+<p><strong>Reference:</strong><a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.llvm.md" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.llvm.md</a></p>
+<h4 id="section-20-heading-4">afl-gcc-fast/afl-g++-fast</h4>
+<p><strong>Pros</strong></p>
+<ul>
+<li>use compiler level instrumentation by using GCC plugins.</li>
+<li>better than binary rewriting.</li>
+<li>faster binaries compared to afl-gcc/afl-g++</li>
+<li>CPU independent code.</li>
+<li>Support multiple features like persistent mode, CMPLOG etc.</li>
+</ul>
+<p><strong>Reference:</strong><a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.gcc_plugin.md" target="_blank" rel="noopener noreferrer">https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.gcc_plugin.md</a></p>
+<h4 id="section-20-heading-5">afl-gcc/afl-g++</h4>
+<p><strong>Pros</strong></p>
+<ul>
+<li>Basic and easy to use, works most of the time without any issues.</li>
+<li>If above compilers are not working, use this as last option.</li>
+</ul>
+<p><strong>Cons</strong></p>
+<ul>
+<li>Doesn&#39;t support many new features like CMPLOG, dictionary, persistent mode as they rely on binary rewriting technique.</li>
+</ul>
+<p>As you gain experience with fuzzing, you will learn when to use what, what works and what doesn&#39;t work for your target.</p>
+
+
+      </section><section class="course-section" id="section-21"><div class="section-meta">EXPLANATION</div><h2>Compiler Sanitizers and AFL++ Flags</h2><aside class="editor-note"><strong>What each oracle can prove</strong><p>ASan detects many invalid memory accesses; it does not prove absence of every memory error. MSan tracks uninitialized data and usually requires consistently instrumented dependencies. UBSan detects selected undefined behavior. Unsigned wraparound is defined C behavior and is not covered by every undefined-behavior configuration. Use separate compatible builds and retain the sanitizer configuration with each report.</p></aside>
+        <p>Sanitizers aid in bug discovery at the early stages of program execution. They are built into the application and track them at runtime to find and report execution errors.</p>
+<p>Multiple types of sanitizers can be enabled at compile time by passing the required options. Pass the corresponding compiler flags during build configuration to enable sanitizers:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">1. ASAN (-fsanitize=address)
+2. MSAN (-fsanitize=memory)
+3. UBSAN (-fsanitize=undefined)
+4. TSAN (-fsanitize=thread)
+</code></pre></div>
+<aside class="source-note"><p> ASAN and MSAN are mutually exclusive and cannot be used together in the same binary. </p>
+</aside>
+<h3 id="section-21-heading-1">How does ASAN Work?</h3>
+<ul>
+<li>Compile time instrumentation + Runtime Support.</li>
+<li>Intercepts <code>malloc</code>, <code>free</code>, and related calls and adds poison bytes around memory chunks.</li>
+<li>Any access to poisoned memory triggers an immediate ASAN report.</li>
+<li>Focuses on memory corruption issues, making ASAN essential for fuzzing campaigns.</li>
+<li>Utilizes Shadow Memory where 8 bytes of application memory are represented as 1 byte of shadow memory.</li>
+</ul>
+<p>When ASAN detects an issue at runtime, it displays an error report like below: <img src="img/fbda4e8f510700d7.png" alt="ASAN Write 10" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: ASAN Write 10" width="1849" height="984"></p>
+<h3 id="section-21-heading-2">Interpreting ASAN Output</h3>
+<ul>
+<li><code>00</code> -&gt; Fully addressable bytes.</li>
+<li><code>f*</code> -&gt; Negative shadow bytes (non-addressable / poisoned).</li>
+<li>The address pointed to by <code>=&gt;</code> indicates where the invalid access occurred.</li>
+<li>Adding the offset of <code>[...]</code> and multiplying by 8 reveals the exact faulted application memory address.</li>
+</ul>
+<h3 id="section-21-heading-3">Example</h3>
+<p>In the above image, the shadow address is: <code>0x0c047fff8000</code></p>
+<p>We see byte <code>[01]</code> located at byte offset 2. Adding this offset yields: <code>0x0c047fff8000 + 2 = 0x0c047fff8002</code>.</p>
+<p>Multiplying by 8 yields: <code>0x0c047fff8002 * 8 = 0x6023FFFC0010</code>.</p>
+<p>Since the byte value is <code>01</code> (1 byte addressable), adding 1 gives: <code>0x6023FFFC0010 + 1 = 0x6023FFFC0011</code>.</p>
+<p>The last 2 bytes are <code>0011</code>. Correlating with the AddressSanitizer report confirms a heap-buffer-overflow at address <code>0x6020000000011</code>.</p>
+<h3 id="section-21-heading-4">Practice: Inspecting Additional ASAN Traces</h3>
+<p><img src="img/5041258b5d94db08.png" alt="ASAN read 31" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: ASAN read 31" width="1571" height="1002"></p>
+<h3 id="section-21-heading-5">Additional Test Image</h3>
+<p><img src="img/df5a94c338f58846.png" alt="ASAN Read 1 byte past" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: ASAN Read 1 byte past" width="1713" height="990"></p>
+<p>Analyzing these reports helps researchers quickly identify the exact off-by-one or out-of-bounds offset in the target source code.</p>
+<h3 id="section-21-heading-6">What ASAN Detects</h3>
+<ul>
+<li>Out of bound access - Heap/Stack and Globals</li>
+<li>Use-After-Free</li>
+<li>Use-After-Return</li>
+<li>Use-After-Scope</li>
+<li>Double free, Invalid Free</li>
+<li>Memory Leaks</li>
+</ul>
+<h3 id="section-21-heading-7">What MSAN Detects</h3>
+<ul>
+<li>Uninitialized Read</li>
+<li>Use-After-Destruction</li>
+</ul>
+<h3 id="section-21-heading-8">What UBSAN Detects</h3>
+<ul>
+<li>Array out of bound</li>
+<li>Bitwise Shifts out of bounds</li>
+<li>Dereferencing NULL Pointers</li>
+<li>Signed integer overflow</li>
+<li>Floating point conversion issues leading to overflows</li>
+<li>Divide by zero</li>
+<li>Undefined arithmetic operations</li>
+</ul>
+<p><img src="img/bf312f7a9f357dbb_light.svg" alt="LLVM Sanitizers Ecosystem for Fuzzing" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: LLVM Sanitizers Ecosystem for Fuzzing" width="1000" height="505"></p>
+<aside class="source-note"><p> AFL++ provides environment variables such as `AFL_HARDEN=1`, `AFL_USE_ASAN=1`, and `AFL_USE_MSAN=1` to automatically enable compiler flags during builds. * **Reference:** [AFL++ Environment Variables Documentation](https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/env_variables.md) </p>
+</aside>
+<ul>
+<li><strong>An example of mutation choices:</strong> Review the link above and examine the available AFL++ environment variables.</li>
+</ul>
+<h3 id="section-21-heading-9">References</h3>
+<p><a href="https://clang.llvm.org/docs/AddressSanitizer.html" target="_blank" rel="noopener noreferrer">https://clang.llvm.org/docs/AddressSanitizer.html</a></p>
+<p><a href="https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html" target="_blank" rel="noopener noreferrer">https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html</a></p>
+<p><a href="https://clang.llvm.org/docs/MemorySanitizer.html" target="_blank" rel="noopener noreferrer">https://clang.llvm.org/docs/MemorySanitizer.html</a></p>
+<p><a href="https://clang.llvm.org/docs/ThreadSanitizer.html" target="_blank" rel="noopener noreferrer">https://clang.llvm.org/docs/ThreadSanitizer.html</a></p>
+
+
+      </section><section class="course-section" id="section-23"><div class="section-meta">EXPLANATION</div><h2>How the AFL++ tools fit together</h2>
+        <aside class="source-note"><p><strong>Pre-Installed in Workshop Lab:<br></strong> The entire AFL++ suite, compilers (<code>afl-cc</code>, <code>afl-clang-fast</code>), and auxiliary utilities (<code>afl-cmin</code>, <code>afl-tmin</code>, <code>afl-plot</code>) are already pre-compiled and available in your <code>$PATH</code> inside the workshop VM. The steps below show how to build AFL++ from source for future setups and reference. </p>
+</aside>
+<h3 id="section-23-heading-1">Building from Source (Reference)</h3>
+<p>Install dependencies first:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt-get update
+sudo apt-get install -y build-essential python3-dev automake cmake git flex bison libglib2.0-dev libpixman-1-dev python3-setuptools cargo libgtk-3-dev
+# try to install llvm 12 and install the distro default if that fails
+sudo apt-get install -y lld-12 llvm-12 llvm-12-dev clang-12 || sudo apt-get install -y lld llvm llvm-dev clang
+sudo apt-get install -y gcc-$(gcc --version|head -n1|sed &#39;s/\..*//&#39;|sed &#39;s/.* //&#39;)-plugin-dev libstdc++-$(gcc --version|head -n1|sed &#39;s/\..*//&#39;|sed &#39;s/.* //&#39;)-dev
+sudo apt-get install -y ninja-build # for QEMU mode
+</code></pre></div>
+<p>Clone the AFLplusplus repository, use following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ git clone https://github.com/AFLplusplus/AFLplusplus
+$ cd AFLplusplus
+</code></pre></div>
+<p>To install all components like llvm_mode, QEMU_mode, unicorn_mode etc then Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ make distrib
+$ sudo make install
+</code></pre></div>
+<p>If we  want to fuzz software for which we have source code and no extra feature is needed then Run:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">make source-only
+sudo make install
+</code></pre></div>
+<p>Following are the available build options:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">all:  the main AFL++ binaries
+binary-only: everything for binary-only fuzzing: QEMU_mode, unicorn_mode, libdislocator, libtokencap, radamsa
+source-only: everything for source code fuzzing: llvm_mode, libdislocator, libtokencap, radamsa
+distrib: everything (for both binary-only and source code fuzzing)
+install: installs everything you have compiled with the build options above
+clean: cleans everything. for QEMU_mode and unicorn_mode it means it deletes all downloads as well
+code-format: format the code, do this before you commit and send a PR please!
+tests: runs test cases to ensure that all features are still working as they should
+help: shows these build options
+</code></pre></div>
+<p>This will install multiple compiler wrappers and utilities like:</p>
+<ul>
+<li><strong>afl-gcc,afl-clang,afl-clang-fast</strong> - these will be used to instrument and compile C code.</li>
+<li><strong>afl-g++,afl-clang++,afl-clang-fast++</strong> - these will be used to instrument and compile C++ code.</li>
+<li><strong>afl-cc</strong> - this is a generic wrapper and it will automatically select best available compiler wrapper like afl-clang or afl-clang-fast etc.</li>
+<li><strong>afl-gotcpu</strong> - Checks available CPU cores on the system.</li>
+<li><strong>afl-cmin</strong> - Minimizes corpus files, reduces <strong>number</strong> of files.</li>
+<li><strong>afl-showmap</strong> - Displays the coverage map.</li>
+<li><strong>afl-tmin</strong> - Trims a single file and removing other data which is not needed, reduces data in a <strong>single</strong> file.</li>
+<li><strong>afl-plot</strong> - Plots fuzzing campaign graphs to track fuzzing campaigns.</li>
+</ul>
+<aside class="source-note"><p><code>afl-cmin</code> is used before starting a fuzzing campaign to minimize the seed corpus, while <code>afl-tmin</code> is used after discovering a crash to minimize test case file size and isolate the root cause. </p>
+</aside>
+<aside class="source-note"><p> Note that <code>afl-tmin</code> requires significant time to minimize individual test cases. For large input file corpora, minimize selectively. </p>
+</aside>
+
+
+      </section><section class="course-section" id="worked-notes-2"><div class="section-meta">ADDITIONAL ENGINEERING EXPLANATIONS</div><h2>Worked notes and a reusable practice target</h2><p>These additional notes explain the reasoning and reproducibility checks behind the examples. Commands referring to <code>lab/record_parser.c</code> use the independent FZ lab below, rather than the workshop target programs.</p><a class="button" href="independent-fz-lab.zip" download>Download independent FZ lab</a><details class="supplement"><summary>Read the additional worked explanations</summary><div class="supplement-body"><section class="course-section"><h3>Mutation and generation solve different problems</h3><p>A mutation engine transforms existing input: flip bits, change integers, insert bytes, delete ranges, duplicate blocks, or splice pieces of two seeds. It is useful when real samples already encode complicated structure. A generation engine constructs input from a grammar or model. It can preserve relationships that blind mutation repeatedly destroys, such as nested syntax or a valid sequence of protocol messages.</p><p>Neither approach guarantees validity or depth. A grammar that never generates an optional feature cannot explore its implementation. A mutation engine with only trivial seeds may spend most of its budget failing at the first magic-byte check. A hybrid campaign can preserve a valid outer structure while mutating the payload that reaches a risky subsystem.</p><div class="table-scroll"><table><thead><tr><th>Approach</th><th>Useful when</th><th>Main limitation</th></tr></thead><tbody><tr><td>Blind mutation</td><td>Cheap baseline and simple formats</td><td>No direct signal for progress</td></tr><tr><td>Coverage-guided mutation</td><td>Feedback is available and seeds reach parsing</td><td>Hard constraints can block exploration</td></tr><tr><td>Grammar generation</td><td>Syntax is complex and well understood</td><td>The model can omit important behavior</td></tr><tr><td>Structured mutation</td><td>Fields and relationships are known</td><td>Custom mutator maintenance</td></tr></tbody></table></div><p>When comparing approaches, keep the target, oracle, input limits and time budget fixed. Comparing a fast unsanitized blind run with a slower ASan coverage-guided run confounds two variables. Separate the engine’s ability to reach behavior from the oracle’s ability to detect a bug once reached.</p></section><section class="course-section"><h3>A mutation baseline you can inspect</h3><p>Before introducing engine internals, make a handful of deliberate mutations to a valid FZ record. Change the magic value, truncate the header, make the declared length larger than the payload, and append trailing data. Write down which condition should accept or reject each input. This creates an interpretable baseline for the random campaign.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>python3 - &lt;&lt;&#x27;PY&#x27;
+from pathlib import Path
+p = Path(&#x27;corpus&#x27;); p.mkdir(exist_ok=True)
+for name, data in {
+    &#x27;valid&#x27;: b&#x27;FZ\x01A&#x27;,
+    &#x27;short&#x27;: b&#x27;FZ&#x27;,
+    &#x27;wrong-magic&#x27;: b&#x27;GZ\x01A&#x27;,
+    &#x27;declared-too-long&#x27;: b&#x27;FZ\x08A&#x27;,
+    &#x27;zero-length&#x27;: b&#x27;FZ\x00&#x27;,
+}.items():
+    (p / name).write_bytes(data)
+PY</code></pre></div><p>A tool such as Radamsa can produce additional mutations from an existing file without compile-time coverage. That is useful for a baseline or for targets where instrumentation is difficult. Save the exact failing bytes before generating another input. Saving only the random seed is insufficient if the generator version or its behavior changes.</p><p>Do not classify every nonzero status as a crash. Record normal parser rejection separately from a signal, sanitizer failure or unexpected assertion. An automation loop that puts all rejected inputs into a “crashes” directory produces misleading results and unnecessary triage work.</p></section><section class="course-section"><h3>Basic blocks, edges and coverage maps</h3><p>A basic block is a sequence of instructions with a single entry and no internal control-flow split. An edge connects blocks. Instrumentation adds observations to execution so the fuzzer can approximate which edges were reached and how frequently. It does not reconstruct the whole input language or prove that every semantic state has been tested.</p><p>Consider a parser that checks magic, reads a length, dispatches on a type, then decompresses. Two inputs can share most edges but differ in one decompression branch. Retaining the second input may help future mutations reach a new state. This is the feedback loop: mutate, execute, measure, retain, repeat.</p><div class="codebox source-code"><span class="code-language">c</span><button type="button" class="copy">Copy</button><pre><code>if (magic_ok) {          /* edge into the parser */
+    if (payload_fits) {  /* edge past length validation */
+        if (type == 7) {
+            decode_special_payload();
+        }
+    }
+}</code></pre></div><p>A small feedback map may have collisions, and compiler optimizations change which checks exist. A larger source-coverage percentage is not automatically a better security result. Coverage is a measurement tied to a build. Record the instrumentation and compare like with like; use independent source coverage to investigate important gaps.</p></section><section class="course-section"><h3>Corpus scheduling and energy</h3><p>The queue is a working set of inputs that the engine considers useful. It is not simply an archive of every attempted testcase. The engine chooses a queue item, applies mutations, and allocates effort according to its scheduling rules. A fast seed, a rare path, or a recently productive seed may be treated differently depending on the engine and configuration.</p><p>This introduces a useful distinction between the seed corpus and the evolving queue. The initial corpus is curated by you. The queue is an outcome of the campaign. Preserve both when evaluating a run so you can tell whether a new configuration discovered genuinely new behavior or merely rediscovered paths already represented in the initial samples.</p><ul><li>Keep seeds small enough that each execution spends time parsing rather than copying irrelevant data.</li><li>Represent distinct features instead of collecting many nearly identical files.</li><li>Separate intentionally crashing regression inputs from the initial noncrashing campaign corpus.</li><li>Retain rejected but coverage-useful inputs when they exercise meaningful error handling.</li></ul><p>The term energy describes how much mutation effort an input receives; it is not a promise of progress. If all inputs fail at the same checksum, no scheduler can manufacture the missing relationship by itself. Investigate the constraint, then decide whether a dictionary, comparison assistance, structured mutator, or harness adjustment is appropriate.</p></section><section class="course-section"><h3>Forkserver execution versus a new process per input</h3><p>Starting a program repeatedly involves loader work, runtime setup and initialization. AFL++ can reduce repeated startup overhead through a forkserver: a prepared process is cloned to execute inputs. Ordinary forkserver execution still provides a relatively clean per-test process state, which makes it a good baseline before attempting persistent execution.</p><p>Deferred initialization moves the snapshot point later, after expensive setup but before consuming the fuzzed input. The location must not preserve input-dependent state or a resource that cannot be safely cloned. Threads, sockets, timers, and file offsets deserve particular attention. A speed improvement that changes program meaning is not a useful optimization.</p><p>Persistent mode takes another step by testing multiple inputs inside one process. That removes more startup cost but transfers responsibility for state reset to the harness. Treat it as a correctness change first and a performance optimization second. Chapter 4 shows how to verify the reset contract and shared-memory lifetime.</p></section><section class="course-section"><h3>Select an instrumentation mode deliberately</h3><p>For source-available targets, current AFL++ provides LTO, LLVM and GCC plugin instrumentation through its compiler wrappers. afl-clang-lto uses link-time instrumentation when the project and toolchain support it. afl-clang-fast is a common LLVM-mode choice. afl-gcc-fast uses the GCC plugin path. The best choice is the one that successfully instruments the code you need and yields trustworthy feedback in the pinned environment.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code># Discover the modes supported by the installed build.
+afl-cc -hh
+
+# A straightforward LLVM-mode build of the independent lab.
+AFL_USE_ASAN=1 afl-clang-fast -g -O1 -DTRAINING_BUG \
+  lab/record_parser.c lab/file_target.c -o build/fz_afl</code></pre></div><p>Do not substitute an ordinary compiler and assume AFL++ receives source coverage because the executable has the right filename. Inspect the build log and perform a feedback test. Legacy afl-gcc and afl-clang commands found in older training material do not describe the current central wrapper interface; use the installed help and upstream instructions.</p><p>For a large project, instrumentation must reach relevant dependencies, not just main(). An instrumented wrapper around an uninstrumented decoder can give reassuring feedback about argument handling while hiding most of the target. The build chapter covers how to trace compiler selection and dependency linkage.</p></section><section class="course-section"><h3>Sanitizer selection changes what you can observe</h3><p>AddressSanitizer detects many out-of-bounds and lifetime violations by adding compiler checks and a runtime representation of poisoned memory. UndefinedBehaviorSanitizer checks selected undefined operations. MemorySanitizer tracks uses of uninitialized data and is sensitive to instrumentation consistency across dependencies. These are different observation mechanisms rather than interchangeable checkboxes.</p><div class="table-scroll"><table><thead><tr><th>Oracle</th><th>Typical finding</th><th>Important limitation</th></tr></thead><tbody><tr><td>ASan</td><td>Heap/stack out-of-bounds, use-after-free</td><td>Does not detect every logic or memory bug</td></tr><tr><td>UBSan</td><td>Selected arithmetic, alignment and type violations</td><td>Enabled checks and recovery behavior matter</td></tr><tr><td>MSan</td><td>Uninitialized data use</td><td>Dependencies often need compatible instrumentation</td></tr><tr><td>Assertions</td><td>Application invariant failure</td><td>Only the invariants you encoded are checked</td></tr></tbody></table></div><p>Use debug symbols and a reasonable optimization level so the failure can be understood. Match the runtime and compiler, and use the compiler driver for the final link so the sanitizer runtime is included. Keep a separate campaign build if needed for throughput, but record exactly which build detected and reproduced the finding.</p><p>Do not combine incompatible sanitizers indiscriminately or silently suppress checks to make a target run. If the engine rejects a sanitizer configuration, understand the documented requirements. A crash report should carry the relevant environment variables because changing recovery, leak detection, or allocation behavior can change the result.</p></section><section class="course-section"><h3>Interpret stability, speed and discovery together</h3><p>Execution rate is useful only in context. A target that rejects all inputs before parsing can be extremely fast. An unstable target may produce different feedback for the same bytes because of timestamps, randomness, threads, uninitialized state or a persistent-mode reset bug. That instability wastes mutation effort and can make minimized reproducers unreliable.</p><p>Collect a baseline after the initial corpus has been processed. Note executions per second, meaningful new coverage, timeout rate, memory use, and the number of reproducible failure clusters. Avoid declaring success because an early status field increased; early corpus calibration and later discovery are different phases.</p><ol><li>Run one valid sample directly and confirm the intended parser executes.</li><li>Repeat the same input and inspect determinism.</li><li>Verify instrumentation with an engine-supported coverage check.</li><li>Start a short campaign and inspect its first queue items.</li><li>Reproduce one saved artifact outside the status screen.</li></ol></section></div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://aflplus.plus/docs/fuzzing_in_depth/" target="_blank" rel="noopener noreferrer">AFL++ instrumentation and sanitizers</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>The distinction I keep coming back to is feedback versus failure detection. Coverage helps explore behavior; a sanitizer or another oracle tells us when a property was violated.</p></section><label class="complete"><input type="checkbox" data-module="1"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-01.html"><small>Previous chapter</small><span>Understanding fuzzing &amp; common vulnerabilities</span></a><a href="lesson-03.html"><small>Next chapter</small><span>Putting an AFL++ campaign together</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>

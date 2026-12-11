@@ -1,0 +1,524 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#b64d20"><meta name="description" content="Chapter notes explaining what I learned about practical fuzzing at c0c0n 2026."><title>Making sense of a crash · Practical Fuzzing</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><a class="skip" href="#main">Skip to content</a><nav class="nav shell" aria-label="Main navigation"><a class="brand" href="index.html"><span class="brand-mark">f/</span><span>practical fuzzing</span></a><div class="nav-links"><a href="index.html#executive-summary">Executive summary</a><a href="index.html#learn">Chapters</a><a href="index.html#workshop-labs">Worked examples</a><a href="index.html#check">Reflection questions</a></div><a class="nav-cta" href="index.html#learn">Browse chapters</a></nav><main id="main" class="reader shell"><a class="backlink" href="index.html#learn">All chapters</a><div class="reader-layout"><aside class="reader-aside"><span class="eyebrow">INVESTIGATION</span><p class="lesson-number">CHAPTER 06 / 10</p><details class="chapter-toc" open><summary>In this chapter · 6 sections</summary><nav class="reader-toc" aria-label="Chapter contents"><a href="#section-52">GDB Crash Analysis</a><a href="#section-53" class="toc-exercise">Worked example 9</a><a href="#section-54">Example 9 walkthrough</a><a href="#section-55">How to Debug Crashes Using QEMU and GDB</a><a href="#section-56">Automated Crash Triaging</a><a href="#section-57">Using Casr for Crash Triaging</a><a href="#worked-notes-6">Additional worked explanations</a><a href="#chapter-takeaway">My main takeaway</a><a href="#chapter-references">Upstream references</a></nav></details><div class="reader-progress"><span id="progress"></span><progress id="bar" max="10" value="0"></progress></div></aside><article class="lesson-article"><div class="eyebrow">Crash investigation</div><h1>Making sense of a crash</h1><p class="reader-lede">A saved crash file is where the investigation starts. Here I explain the path from reproducing a failure to reading sanitizer output, inspecting debugger state, reducing the input and grouping findings by their underlying cause.</p><div class="chapter-context"><strong>What this chapter explains</strong><ul><li>Reproduction records, memory boundaries and debugger evidence</li><li>Minimization that preserves the same failure</li><li>Automated triage and the difference between a stack cluster and a root cause</li></ul></div><div class="reader-actions"><button id="print-chapter">Print chapter</button><button id="solutions-toggle" aria-pressed="false">Expand all walkthroughs</button></div><section class="course-section" id="section-52"><div class="section-meta">EXPLANATION</div><h2>GDB Crash Analysis</h2>
+        <h3 id="section-52-heading-1">Why Debug Crashes in GDB?</h3>
+<p>When AFL++ reports crashes in the <strong>out/default/crashes/</strong> directory, simply knowing that a binary terminated abnormally is not enough for vulnerability assessment. As a security researcher, you need to answer critical questions:</p>
+<ol type="1">
+<li><strong>Root Cause</strong>: Exactly what line of source code or assembly instruction failed, and why?</li>
+<li><strong>Crash Signal</strong>: Was it a <strong>SIGSEGV</strong> (invalid memory access), <strong>SIGABRT</strong> (ASAN abort), <strong>SIGILL</strong> (illegal instruction), or <strong>SIGFPE</strong> (arithmetic error)?</li>
+<li><strong>Control Flow</strong>: Can an attacker influence the instruction pointer (<code>$rip</code>), register values, or corrupted memory allocations?</li>
+<li><strong>Exploitability</strong>: Is this a benign Denial of Service (DoS) or a high-severity primitive (Stack Buffer Overflow, Heap OOB Write, Use-After-Free)?</li>
+</ol>
+<p>GDB allows us to step through execution, inspect registers and memory, evaluate call stacks, and run triage plugins like <strong>exploitable</strong>.</p>
+<h3 id="section-52-heading-2">Compiling for Debugging</h3>
+<p>Compiler optimizations (<code>-O2</code>, <code>-O3</code>) aggressively reorder instructions, inline functions, and optimize out local variables. In crash triage, this produces <code>&lt;optimized out&gt;</code> warnings in GDB.</p>
+<p>To ensure crystal-clear debugging:</p>
+<ul>
+<li>Use <code>-ggdb</code> or <code>-g</code> to include full DWARF debugging symbols.</li>
+<li>Use <code>-O0</code> to disable optimizations, ensuring 1:1 correspondence between source code and machine instructions.</li>
+<li>Enable AddressSanitizer (<code>-fsanitize=address,undefined</code>) to catch subtle boundary violations.</li>
+</ul>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-gcc -fsanitize=address,undefined imgRead.c -ggdb -O0 -o imgRead_afl
+</code></pre></div>
+<aside class="source-note"><p><strong>AFL_DONT_OPTIMIZE=1<br></strong> When building complex targets using AFL&#39;s compiler wrappers, set the environment variable <code>AFL_DONT_OPTIMIZE=1</code> to prevent the fuzzer from automatically applying optimization flags. </p>
+</aside>
+<h3 id="section-52-heading-3">Essential GDB Commands Reference</h3>
+<p>Here is a quick reference of the most frequently used GDB commands during crash triage:</p>
+<div class="table-scroll"><table>
+<tr><td colspan="1" rowspan="1"><p>Command</p>
+</td><td colspan="1" rowspan="1"><p>Shorthand</p>
+</td><td colspan="1" rowspan="1"><p>Description</p>
+</td><td colspan="1" rowspan="1"><p>Example</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>run [args]</code></p>
+</td><td colspan="1" rowspan="1"><p><code>r</code></p>
+</td><td colspan="1" rowspan="1"><p>Run target with specified arguments</p>
+</td><td colspan="1" rowspan="1"><p><code>r out/default/crashes/id:000000*</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>backtrace</code></p>
+</td><td colspan="1" rowspan="1"><p><code>bt</code></p>
+</td><td colspan="1" rowspan="1"><p>Display stack trace of all active frames</p>
+</td><td colspan="1" rowspan="1"><p><code>bt</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>backtrace full</code></p>
+</td><td colspan="1" rowspan="1"><p><code>bt full</code></p>
+</td><td colspan="1" rowspan="1"><p>Display stack trace including local variables</p>
+</td><td colspan="1" rowspan="1"><p><code>bt full</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>frame &lt;n&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p><code>f &lt;n&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p>Select stack frame number <code>&lt;n&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p><code>f 0</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>print &lt;expr&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p><code>p &lt;expr&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p>Print variable, pointer, or struct contents</p>
+</td><td colspan="1" rowspan="1"><p><code>p *img</code>, <code>p img.width</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>x/[n][format][size]</code></p>
+</td><td colspan="1" rowspan="1"><p><code>x</code></p>
+</td><td colspan="1" rowspan="1"><p>Examine memory at given address/register</p>
+</td><td colspan="1" rowspan="1"><p><code>x/16xb $rsp</code>, <code>x/5i $rip</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>info registers</code></p>
+</td><td colspan="1" rowspan="1"><p><code>i r</code></p>
+</td><td colspan="1" rowspan="1"><p>Inspect general purpose CPU registers</p>
+</td><td colspan="1" rowspan="1"><p><code>i r</code>, <code>i r rax rdx r15</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>disassemble</code></p>
+</td><td colspan="1" rowspan="1"><p><code>disas</code></p>
+</td><td colspan="1" rowspan="1"><p>Disassemble function or address range</p>
+</td><td colspan="1" rowspan="1"><p><code>disas ProcessImage</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>break &lt;loc&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p><code>b &lt;loc&gt;</code></p>
+</td><td colspan="1" rowspan="1"><p>Set breakpoint on function or line number</p>
+</td><td colspan="1" rowspan="1"><p><code>b ProcessImage</code>, <code>b imgRead.c:429</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>step</code> / <code>next</code></p>
+</td><td colspan="1" rowspan="1"><p><code>s</code> / <code>n</code></p>
+</td><td colspan="1" rowspan="1"><p>Step into / step over source line</p>
+</td><td colspan="1" rowspan="1"><p><code>n</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>stepi</code> / <code>nexti</code></p>
+</td><td colspan="1" rowspan="1"><p><code>si</code> / <code>ni</code></p>
+</td><td colspan="1" rowspan="1"><p>Step one machine instruction</p>
+</td><td colspan="1" rowspan="1"><p><code>si</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>continue</code></p>
+</td><td colspan="1" rowspan="1"><p><code>c</code></p>
+</td><td colspan="1" rowspan="1"><p>Continue execution until next crash/breakpoint</p>
+</td><td colspan="1" rowspan="1"><p><code>c</code></p>
+</td></tr>
+</table></div>
+<p>Cheatsheet reference: <a href="https://darkdust.net/files/GDB%20Cheat%20Sheet.pdf" target="_blank" rel="noopener noreferrer">https://darkdust.net/files/GDB%20Cheat%20Sheet.pdf</a> (Credits: Marc Haisenko)</p>
+<h3 id="section-52-heading-4">Step-by-Step Interactive Crash Analysis Walkthrough</h3>
+<p>Let&#39;s conduct a real triage session on a crash generated by AFL++ against <strong>imgRead_afl</strong>.</p>
+<h4 id="section-52-heading-5">Step 1: Launch GDB with the Target and Crashing Input</h4>
+<p>Pass the target binary and the crashing test case via <strong>–args</strong>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gdb --args ./imgRead_afl out/default/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32
+</code></pre></div>
+<p>Now run the program inside GDB:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) run
+Starting program: /home/test/fuzzing_training/excercises/imgRead_afl out/default/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32
+[Thread debugging using libthread_db enabled]
+
+	Header	width	height	data	
+
+	IMG	65535	0	AABBCCDDEE
+
+Program received signal SIGFPE, Arithmetic exception.
+0x00000000004c6568 in ProcessImage (filename=0x7fffffffe230 &#34;out/default/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32&#34;) at imgRead.c:429
+429			int size3 = img.width / img.height;
+</code></pre></div>
+<aside class="source-note"><p><strong>Why SIGFPE for integer division?<br></strong> On Linux x86/x64, <code>SIGFPE</code> (Signal Floating-Point Exception) is raised not only for floating-point errors, but also for integer arithmetic exceptions—most notably <strong>integer division by zero</strong> and <strong>INT_MIN / -1 overflow</strong>. </p>
+</aside>
+<h4 id="section-52-heading-6">Step 2: Stack Trace Analysis (bt full)</h4>
+<p>Let&#39;s inspect the entire call stack and local variable states:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) bt full
+#0  0x00000000004c6568 in ProcessImage (filename=0x7fffffffe230 &#34;out/default/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32&#34;) at imgRead.c:429
+        fp = 0x5555555592a0
+        img = {header = &#34;IMG\000&#34;, width = 65535, height = 0, data = &#34;AABBCCDDEE&#34;}
+        size1 = 65535
+        buff1 = 0x619000000080 &#34;&#34;
+        size2 = 65635
+        buff2 = 0x619000010100 &#34;&#34;
+        size3 = &lt;not yet computed&gt;
+        buff3 = &#34;\000\000\000\000\000\000\000\000\000&#34;
+        buff4 = 0x0
+        OOBR = 0 &#39;\000&#39;
+        OOBR_heap = 0 &#39;\000&#39;
+#1  0x00000000004c76c8 in main (argc=2, argv=0x7fffffffe018) at imgRead.c:128
+        ret = 0
+</code></pre></div>
+<p>Notice:</p>
+<ul>
+<li>In Frame 0 (<strong>ProcessImage</strong>), <code>img.width = 65535</code> and <code>img.height = 0</code>.</li>
+<li>Line 429 attempted: <code>int size3 = img.width / img.height;</code> -&gt; <code>65535 / 0</code>.</li>
+</ul>
+<h4 id="section-52-heading-7">Step 3: Inspecting Struct Members &amp; Values</h4>
+<p>Let&#39;s print the struct fields directly:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) print img
+$1 = {header = &#34;IMG\000&#34;, width = 65535, height = 0, data = &#34;AABBCCDDEE&#34;}
+(gdb) print img.width
+$2 = 65535
+(gdb) print img.height
+$3 = 0
+</code></pre></div>
+<h4 id="section-52-heading-8">Step 4: Disassembly &amp; CPU Register Inspection</h4>
+<p>Let&#39;s see what the CPU was doing when it halted. Examine 6 instructions around <code>$rip</code>:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) x/6i $rip - 7
+   0x4c6561:    mov    r14d, DWORD PTR [rbp-0x24]    ; load img.width into r14d
+   0x4c6565:    mov    eax, r14d                     ; eax = 65535 (0xffff)
+   0x4c6567:    cdq                                  ; sign-extend EAX into EDX:EAX
+=&gt; 0x4c6568:    idiv   r15d                          ; IDIV edx:eax by r15d (img.height)
+   0x4c656b:    mov    r14d, eax                     ; save quotient into size3
+   0x4c656e:    mov    r12, r13
+</code></pre></div>
+<p>Now check register values:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) info registers rax rdx r15
+rax            0xffff              65535
+rdx            0x0                 0
+r15            0x0                 0
+</code></pre></div>
+<p><strong>Explanation</strong>: The x86 <code>idiv</code> instruction divides the 64-bit dividend in <code>edx:eax</code> by the divisor in <code>r15d</code>. Here, <code>r15d == 0</code>. The processor triggers an internal divide-by-zero interrupt (Vector 0), which Linux transforms into <code>SIGFPE</code>.</p>
+<h4 id="section-52-heading-9">Step 5: Correlating with the Raw Crash File (xxd)</h4>
+<p>How did the fuzzer trigger this? Let&#39;s inspect the exact bytes AFL++ created:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ xxd out/default/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32
+00000000: 494d 4700 ffff 0000 0000 0000 4141 4242  IMG.........AABB
+00000010: 4343 4444 4545                            CCDDEE
+</code></pre></div>
+<p>Comparing this with <strong>struct Image</strong> memory layout:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="c" class="language-c">struct Image {
+    char header[4];   // bytes 0-3: 0x49 0x4D 0x47 0x00 (&#34;IMG\0&#34;)
+    int width;        // bytes 4-7: 0xFF 0xFF 0x00 0x00 (65535 in Little Endian)
+    int height;       // bytes 8-11: 0x00 0x00 0x00 0x00 (0 in Little Endian)
+    char data[10];    // bytes 12-21: &#34;AABBCCDDEE&#34;
+};
+</code></pre></div>
+<p>The fuzzer satisfied the magic check (<strong>&#34;IMG&#34;</strong>), set <code>width</code> to <code>65535</code>, and set <code>height</code> to <code>0</code>, hitting the uncovered divide-by-zero branch!</p>
+<h4 id="section-52-heading-10">Step 6: Automated Triage in GDB with <strong>exploitable</strong></h4>
+<p>We can run the CERT <strong>exploitable</strong> plugin directly inside our GDB session:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) exploitable
+---CRASH SUMMARY---
+Filename: out/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32
+Classification: PROBABLY_NOT_EXPLOITABLE
+Hash: 50aaa03fc7675a1c8baaa05d808c21dd.50aaa03fc7675a1c8baaa05d808c21dd
+Faulting Frame:
+   ProcessImage @ 0x00000000004c6568: in /home/test/fuzzing_training/excercises/imgRead_afl
+Disassembly:
+   0x00000000004c6564: mov eax,r14d
+   0x00000000004c6567: cdq
+=&gt; 0x00000000004c6568: idiv r15d
+   0x00000000004c656b: mov r14d,eax
+Registers:
+rax=0x000000000000ffff rbx=0x00007ffffffedd00 rcx=0x0000000000000000 rdx=0x0000000000000000
+r14=0x000000000000ffff r15=0x0000000000000000 rip=0x00000000004c6568
+Extra Data:
+   Description: Floating point exception signal
+   Short description: FloatingPointException (17/22)
+   Explanation: The target crashed on a floating point exception (division by zero).
+                It is generally difficult to leverage these types of errors to gain control of the processor.
+---END SUMMARY---
+</code></pre></div>
+<p><strong>Triage Verdict</strong>:</p>
+<ul>
+<li>Classification: <strong>PROBABLY_NOT_EXPLOITABLE</strong></li>
+<li>Impact: Process crash / Denial of Service (DoS).</li>
+<li>Recommendation: Add input validation (<code>if (img.height == 0) return -1;</code>) prior to division.</li>
+</ul>
+<h4 id="section-52-heading-11">Step 7: Modern GDB Enhancements (GEF / Pwndbg)</h4>
+<p>For production vulnerability research, standard GDB can be augmented with modern enhancements like <strong>GEF (GDB Enhanced Features)</strong> or <strong>pwndbg</strong>.</p>
+<p>GEF provides automatic color-coded displays showing:</p>
+<ul>
+<li>Registers (with colored flags and changes highlighted)</li>
+<li>Disassembly context around <code>$pc</code></li>
+<li>Dereferenced pointer chains</li>
+<li>Active stack frames and memory mappings</li>
+<li>Powerful exploit triage commands (<strong>checksec</strong>, <strong>pattern create</strong>, <strong>heap bins</strong>)</li>
+</ul>
+<p>To install GEF into your environment:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">bash -c &#34;$(curl -fsSL https://gef.blah.cat/sh)&#34;
+</code></pre></div>
+
+
+      </section><section class="course-section" id="section-53"><div class="section-meta">WORKED EXAMPLE</div><h2>Worked example 9: Crash investigation with GDB</h2>
+        <p><strong>What this example demonstrates: Perform root-cause analysis and exploitability classification using GDB on crashes found during AFL++ fuzzing.</strong></p>
+
+<p>Inspect two different crash files from your <strong>out/default/crashes/</strong> directory in GDB:</p>
+<ol type="1">
+<li><strong>Crash Case 1 (Arithmetic / Denial of Service)</strong>: <ul>
+<li>What is the failing instruction and signal?</li>
+<li>What are the fields and values in the crash file causing this crash?</li>
+<li>What is the exploitability classification?</li>
+</ul>
+</li>
+<li><strong>Crash Case 2 (Memory Corruption / ASAN Abort)</strong>: <ul>
+<li>Locate a crash causing <strong>AddressSanitizer: heap-buffer-overflow</strong> or <strong>heap-use-after-free</strong>.</li>
+<li>What corrupted pointer or buffer size caused the crash?</li>
+<li>What CERT classification does <strong>exploitable</strong> report?</li>
+</ul>
+</li>
+</ol>
+
+
+      </section><section class="course-section solution-section" id="section-54"><div class="section-meta">WALKTHROUGH</div><h2>Example 9 walkthrough</h2><details class="solution"><summary>Read the walkthrough</summary><div class="solution-body">
+        <h3 id="section-54-heading-1">Case 1: Division by Zero Root Cause</h3>
+<ol type="1">
+<li>Run target under GDB:</li>
+</ol>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gdb --args ./imgRead_afl out/default/crashes/id:000001*
+(gdb) r
+</code></pre></div>
+<ol type="1">
+<li>Identify signal and frame:</li>
+</ol>
+<ul>
+<li>Program catches <code>SIGFPE, Arithmetic exception</code> at line 429 (<code>int size3 = img.width / img.height;</code>).</li>
+</ul>
+<ol type="1">
+<li>Run <strong>bt full</strong> and <strong>p img</strong>:</li>
+</ol>
+<ul>
+<li><code>img.width = 65535</code>, <code>img.height = 0</code>.</li>
+</ul>
+<ol type="1">
+<li>Disassemble and check registers:</li>
+</ol>
+<ul>
+<li><strong>idiv r15d</strong> fails because register <code>r15d == 0</code>.</li>
+</ul>
+<ol type="1">
+<li>Run <strong>exploitable</strong>:</li>
+</ol>
+<ul>
+<li>Classified as <strong>PROBABLY_NOT_EXPLOITABLE</strong> (Denial of Service).</li>
+</ul>
+<h3 id="section-54-heading-2">Case 2: Heap Buffer Overflow Root Cause</h3>
+<ol type="1">
+<li>Run memory corruption crash under GDB with ASAN:</li>
+</ol>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">gdb --args ./imgRead_afl out/default/crashes/id:000002*
+(gdb) r
+</code></pre></div>
+<ol type="1">
+<li>Target triggers AddressSanitizer:</li>
+</ol>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x61900000008a
+WRITE of size 1 at 0x61900000008a thread T0
+    #0 0x4c6640 in ProcessImage imgRead.c:439
+    #1 0x4c76c8 in main imgRead.c:128
+</code></pre></div>
+<ol type="1">
+<li>Inspect variables:</li>
+</ol>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">(gdb) p size1
+$1 = 10
+(gdb) p size3
+$2 = 15
+</code></pre></div>
+<ul>
+<li>Buffer <strong>buff4</strong> was allocated with size <code>size3 = 15</code>, but line 439 writes to <code>buff4[size1]</code> where <strong>size1</strong> exceeds the allocated chunk boundary.</li>
+</ul>
+<ol type="1">
+<li>Run <strong>exploitable</strong>:</li>
+</ol>
+<ul>
+<li>Classified as <strong>EXPLOITABLE</strong> (Heap Out-of-Bounds Write allows overwriting adjacent heap metadata or function pointers).</li>
+</ul>
+
+
+      </div></details></section><section class="course-section" id="section-55"><div class="section-meta">EXPLANATION</div><h2>How to Debug Crashes Using QEMU and GDB</h2>
+        <p>The previous section covered how to debug x86/x64 binaries with GDB. What about different architectures like ARM or MIPS? We can easily debug them with gdb-multiarch.</p>
+<h3 id="section-55-heading-1">Installing gdb-multiarch</h3>
+<p>We need to install gdb-multiarch first, use following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">sudo apt-get install gdb-multiarch
+</code></pre></div>
+<h3 id="section-55-heading-2">Debugging MIPS binary with gdb-multiarch</h3>
+<p>Now run our binary in debug mode with following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">afl-qemu-trace-mips -g 1234 -L /usr/mips-linux-gnu ./imgRead_mips32 out/default/crashes/id:000000,sig:11,src:000000,time:13,execs:10,op:havoc,rep:8
+</code></pre></div>
+<p>Open a new terminal window and run gdb-multiarch then select file,architecture and remote port:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ gdb-multiarch
+(gdb) file imgRead_mips32
+(gdb) set architecture mips
+(gdb) target remote localhost:1234
+</code></pre></div>
+<p>Now we are connected, now we can set breakpoint or debug the code:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">(gdb) b main
+Breakpoint 1 at 0x40000cbc: file imgRead.c, line 128.
+(gdb) b ProcessImage 
+Breakpoint 2 at 0x400008e0: file imgRead.c, line 33.
+(gdb) 
+</code></pre></div>
+<p>Press <strong>Ctrl+X 2</strong> (repeat twice if needed) to split the GDB TUI display and view assembly alongside source code.</p>
+<p>Now you can debug the binary. Note that, in real world, symbols will not be there.</p>
+
+
+      </section><section class="course-section" id="section-56"><div class="section-meta">EXPLANATION</div><h2>Automated Crash Triaging</h2>
+        <p>When we fuzz any software, it is not practical to manually analyze each and every crash as it takes significant amount of time. Also we need to handle various cases like:</p>
+<ol type="1">
+<li>How do we find unique crashes?</li>
+<li>How do we get the call stack and other details?</li>
+<li>How can we do it automatically so that manual intervention is only on needed basis?</li>
+<li>Can we regularly get some automated reports so that we can get notification on unique crashes only?</li>
+</ol>
+<p>There are various tools which are available, also we can write our own script to sort crashes and provide us notifications when needed. We can integrate it with twitter or slack or any other app which we regularly use. We will see two tools for crash triage and analysis which are <strong>crashwalk</strong> and <strong>casr</strong>.</p>
+<h3 id="section-56-heading-1">How to use crashwalk?</h3>
+<p>Crashwalk is written in go and it has built in support to triage AFL++ crashes which makes it very easy to use. Crashwalk analyzes crashes and creates a database file with all the information like, what are the files which are causing this crashes, callstack, crashtype etc. It also has integration with GDB exploitable plugin, that can give us initial information if a crash is exploitable for not. It comes with multiple utilities like cwtriage,cwdump and cwfind. Let&#39;s us see how to install and use crashwalk.</p>
+<h3 id="section-56-heading-2">Installing crashwalk</h3>
+<p>First we need to install exploitable gdb plugin as this is needed by crashwalk and the path is hard coded, so run following commands:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">mkdir ~/src
+cd ~/src
+git clone https://github.com/jfoote/exploitable.git
+</code></pre></div>
+<p>Then we need to install go, type this command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ sudo apt install golang
+</code></pre></div>
+<p>Next, install Crashwalk:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">git clone https://github.com/bnagy/crashwalk.git                                                                                                                                     
+cd crashwalk
+go mod init crashwalk
+go mod tidy
+go build ./cmd/cwdump
+go build ./cmd/cwfind
+go build ./cmd/cwtriage
+</code></pre></div>
+<p>This will build binaries: cwtriage, cwdump, cwfind in ~/go/bin directory. modify your system path so that these crashwalk binaries are available:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">export PATH=$PATH:~/go/bin &lt;or path to directory which contains cwtriage,cwdump and cwfind&gt;
+</code></pre></div>
+<h3 id="section-56-heading-3">Triaging Crashes with cwtriage</h3>
+<p>Options:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ cwtriage
+
+  cwtriage runs crashfiles with instrumentation and outputs results in multiple 
+  formats  
+  Usage: cwtriage -root /path/to/afl-dir [-match pattern] -- /path/to/target -in @@ -out whatever
+  ( @@ will be substituted for each crashfile )
+
+  -afl
+        Prefer the AFL recorded crashing command, if present
+  -every int
+        Run every n seconds (default -1)
+  -f string
+        Template filename to use while running crash
+  -ignore string
+        Directory skip pattern ( go regex syntax )
+  -match string
+        Match pattern for files ( go regex syntax )
+  -mem int
+        Memory limit for target processes (MB) (default -1)
+  -output string
+        Output format to use: [json pb text] (default &#34;text&#34;)
+  -root string
+        Root directory to look for crashes
+  -seen
+        Include seen results from the DB in the output
+  -seendb string
+        Path to BoltDB (default &#34;crashwalk.db&#34;)
+  -strict
+        Abort the whole run if any crashes fail to repro
+  -t int
+        Timeout for target processes (secs) (default 60)
+  -tidy
+        Move crashes that error under Run() to a tidy dir
+  -workers int
+        Number of concurrent workers (default 1)
+</code></pre></div>
+<p>AFL Support, so you can type following command:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">$ cwtriage -afl -root out
+</code></pre></div>
+<p>Output:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">2020/11/04 09:12:16 ------
+Command: ./imgRead_afl out/crashes/id:000000,sig:06,src:000000,op:havoc,rep:128
+File: out/crashes/id:000000,sig:06,src:000000,op:havoc,rep:128
+Memory Limit: -1
+Timeout: 60
+Error: no crash detected
+---------
+---CRASH SUMMARY---
+Filename: out/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32
+SHA1: d5c3cd9fe0c7e4d95f1a27d86e2ad34b496b1d67
+Classification: PROBABLY_NOT_EXPLOITABLE
+Hash: 50aaa03fc7675a1c8baaa05d808c21dd.50aaa03fc7675a1c8baaa05d808c21dd
+Command: ./imgRead_afl out/crashes/id:000001,sig:06,src:000000,op:havoc,rep:32
+Faulting Frame:
+   ProcessImage @ 0x00000000004c6568: in /home/test/fuzzing_training/excercises/imgRead_afl
+Disassembly:
+   0x00000000004c6553: mov rcx,QWORD PTR [rsp+0x8]
+   0x00000000004c6558: mov rdx,QWORD PTR [rsp]
+   0x00000000004c655c: lea rsp,[rsp+0x98]
+   0x00000000004c6564: mov eax,r14d
+   0x00000000004c6567: cdq
+=&gt; 0x00000000004c6568: idiv r15d
+   0x00000000004c656b: mov r14d,eax
+   0x00000000004c656e: mov r12,r13
+   0x00000000004c6571: mov WORD PTR [r13+0x7fff800c],0x200
+   0x00000000004c657b: movsxd r15,eax
+Stack Head (2 entries):
+   ProcessImage              @ 0x00000000004c6568: in /home/test/fuzzing_training/excercises/imgRead_afl
+   main                      @ 0x00000000004c76c8: in /home/test/fuzzing_training/excercises/imgRead_afl
+Registers:
+rax=0x000000000000ffff rbx=0x00007ffffffedd00 rcx=0x0000000000000000 rdx=0x0000000000000000
+rsi=0x0000000000000000 rdi=0x00007ffffffedb81 rbp=0x00007ffffffeddb0 rsp=0x00007ffffffedc80
+ r8=0x00007ffffffecf50  r9=0x0000000000000002 r10=0x00000000004d5973 r11=0x00000000004d5973
+r12=0x00007ffffffedca4 r13=0x00000fffffffdb90 r14=0x000000000000ffff r15=0x0000000000000000
+rip=0x00000000004c6568 efl=0x0000000000010202  cs=0x0000000000000033  ss=0x000000000000002b
+ ds=0x0000000000000000  es=0x0000000000000000  fs=0x0000000000000000  gs=0x0000000000000000
+Extra Data:
+   Description: Floating point exception signal
+   Short description: FloatingPointException (17/22)
+   Explanation: The target crashed on a floating point exception. This may indicate a division by zero or a number of other floating point errors.  generally difficult to leverage these types of errors to gain control of the processor.
+---END SUMMARY---
+2020/11/04 09:12:18 ------
+Command: ./imgRead_afl out/crashes/id:000002,sig:06,src:000000,op:havoc,rep:128
+File: out/crashes/id:000002,sig:06,src:000000,op:havoc,rep:128
+Memory Limit: -1
+Timeout: 60
+Error: no crash detected
+</code></pre></div>
+<p>Observations are causing crash. you will see a message like this:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="text" class="language-text">Error: no crash detected
+</code></pre></div>
+<p>ASAN Options to cwtriage. So run it again with following:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">ASAN_OPTIONS=&#34;abort_on_error=1:symbolize=0&#34; cwtriage -afl -seen -root out
+</code></pre></div>
+<aside class="source-note"><p> Note the <code>ASAN_OPTIONS</code> and <code>-seen</code> flags in the command above. <code>abort_on_error=1</code> ensures that ASan raises a fatal abort signal on violations, allowing Crashwalk to capture the crash. </p>
+</aside>
+<p>This creates a <code>crashwalk.db</code> database containing the crash metadata.</p>
+<h3 id="section-56-heading-4">How to dump crash information?</h3>
+<p>Use <code>cwdump</code> to dump the crash triage records:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cwdump crashwalk.db
+</code></pre></div>
+<p>You can pipe this triage summary into a pager (e.g., <code>| less</code>) or redirect it to a log file.</p>
+<h3 id="section-56-heading-5">How to find all the files causing a particular crash?</h3>
+<p>Use <code>cwfind</code> to find all testcase inputs associated with a specific crash hash:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">cwfind -db crashwalk.db b9bdc301f6ec7b1f38a58796cac7369e.dcde4daab363919b57d3903b9ffcea8c
+</code></pre></div>
+<p>Crashwalk clusters and displays all test inputs that trigger identical crash signatures.</p>
+
+
+      </section><section class="course-section" id="section-57"><div class="section-meta">EXPLANATION</div><h2>Using Casr for Crash Triaging</h2><aside class="editor-note"><strong>Automated triage is an aid</strong><p>Tool signatures and flags can differ between releases. Check casr-afl --help for the installed version. A stack-based cluster is a hypothesis about shared cause, not proof that all files represent one vulnerability. Confirm representative inputs manually.</p></aside>
+        <h3 id="section-57-heading-1">Another tool to triage crashes</h3>
+<p><a href="https://github.com/ispras/casr" target="_blank" rel="noopener noreferrer">Casr</a> is a relatively new tool written in rust which is very easy to install and use. We can install it using following commands :</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">curl --proto &#39;=https&#39; --tlsv1.2 -sSf https://sh.rustup.rs | sh
+rustup update
+sudo apt install gdb lsb-release
+cargo install casr
+</code></pre></div>
+<h3 id="section-57-heading-2">How to run it to triage crashes found through AFL++</h3>
+<p>AFL++ is supported out of the box, so we can directly use following command to triage crashes:</p>
+<div class="codebox source-code"><button type="button" class="copy">Copy</button><pre><code data-language="bash" class="language-bash">casr-afl -i &lt;afl out directory&gt; -o &lt;casr out directory&gt;
+</code></pre></div>
+<p>The output directory will contain deduplicated reports along with crash files. <img src="img/7deb9cbcb284be7d.png" alt="casr triage" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: casr triage" width="1342" height="759"></p>
+<h3 id="section-57-heading-3">How to check reports with casr?</h3>
+<p>Inspect the detailed Casr report in your terminal using <code>casr-cli</code>: <img src="img/c2761ac68e9ea6f9.png" alt="casr report" loading="lazy" decoding="async" class="course-image" tabindex="0" role="button" aria-label="Enlarge: casr report" width="1715" height="942"></p>
+<p>Press <strong>q</strong> to exit the report viewer.</p>
+<p><strong>An example of mutation choices: Try casr-afl for the crashes found in Damn_Vulnerable_C_Program.</strong></p>
+
+
+      </section><section class="course-section" id="worked-notes-6"><div class="section-meta">ADDITIONAL ENGINEERING EXPLANATIONS</div><h2>Worked notes and a reusable practice target</h2><p>These additional notes explain the reasoning and reproducibility checks behind the examples. Commands referring to <code>lab/record_parser.c</code> use the independent FZ lab below, rather than the workshop target programs.</p><a class="button" href="independent-fz-lab.zip" download>Download independent FZ lab</a><details class="supplement"><summary>Read the additional worked explanations</summary><div class="supplement-body"><section class="course-section"><h3>Preserve the finding before changing the experiment</h3><p>The first action after a failure is to preserve enough information to reproduce it. Save the original input, binary, source revision, build command, runtime variables, arguments, working directory, architecture and relevant dependencies. If a reproducer depends on a sequence or persistent state, preserve that as well. An input file by itself is not a complete experiment.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>mkdir -p reports/finding-001
+cp -- findings/selected-crash reports/finding-001/original
+sha256sum reports/finding-001/original build/fz_afl
+clang --version &gt; reports/finding-001/compiler.txt
+# Use the same target and exact arguments as the campaign.
+./build/fz_afl reports/finding-001/original \
+  &gt; reports/finding-001/stdout.txt 2&gt; reports/finding-001/stderr.txt</code></pre></div><p>The selected-crash path is a deliberate placeholder; first copy one exact file produced by your run to that path. Preserve the original before running reduction tools. If the failure is intermittent, record how often it reproduces and which conditions appear to influence it. “Does not reproduce once” is weaker evidence than a controlled series of runs.</p><p>A rebuilt target is useful for debugging only if it corresponds to the same code and relevant behavior. A different optimization level may change symptoms of undefined behavior. Keep both the discovery binary and the debug-friendly build rather than overwriting the only known reproducer.</p></section><section class="course-section"><h3>Read an ASan report in causal order</h3><p>Start with the error class and the first reported invalid operation. Record whether it was a read or write, its size, the accessed address, and the thread. Then locate the relevant allocation interval and allocation stack. For a use-after-free, include the free stack and determine which alias remained live.</p><div class="table-scroll"><table><thead><tr><th>Report element</th><th>Question it answers</th></tr></thead><tbody><tr><td>Error class</td><td>What kind of invalid access was detected?</td></tr><tr><td>First failing frame</td><td>Which operation crossed the checked boundary?</td></tr><tr><td>Allocation stack</td><td>Where did the object and its size originate?</td></tr><tr><td>Free stack</td><td>When did its lifetime end?</td></tr><tr><td>Region relation</td><td>How far outside the object was the access?</td></tr></tbody></table></div><p>For FZ, the malformed file FZ 08 41 contains a header declaring eight payload bytes but only one payload byte. The faulty training build reads beyond the exact-sized allocation. The root cause is the missing relationship check between the declared length and n - 3. The loop is the detection site; the missing validation is the defect to repair.</p><p>Do not stop at a label such as heap-buffer-overflow. Explain why the input influenced the index or size and why the program’s preceding checks did not prevent the access. That explanation guides the fix and determines which neighboring boundaries need regression tests.</p></section><section class="course-section"><h3>Use GDB to test a hypothesis</h3><p>A debugger is most useful when you have a specific question: which length reached the loop, which object was freed, or which branch allowed the input through? Begin with a debug-symbol build and the exact reproducer arguments. A complete backtrace helps identify the path; local variables and memory views establish what the program believed the input contained.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>gdb --args ./build/fz_asan reports/finding-001/original
+# In GDB:
+run
+bt
+frame 0
+info locals
+info args
+# Set a breakpoint at the parser to inspect the input before the failure.
+break parse_record
+run
+print size
+x/16bx data
+next</code></pre></div><p>The available local names depend on the build, and optimization can remove or move values. If the fault is observed in a library routine, walk up to the caller that supplied the invalid pointer or length. Rebuilding at -O0 can aid inspection but is a separate experiment; confirm that the original finding still exists under the campaign-relevant build.</p><p>With sanitizer runtimes, GDB may stop in a reporting or abort path rather than at the original access. Use the sanitizer’s stack and source location to place an earlier breakpoint. Avoid continuing through known corruption and treating a later crash as an independent root cause.</p></section><section class="course-section"><h3>Inspect bytes, structures and arithmetic</h3><p>Use a byte view to connect the testcase to program state. Text viewers can hide zero bytes or transform line endings. If the parser decodes a multi-byte integer, confirm endianness and width. If a structure is read directly from a file, consider compiler padding and architecture dependence before assuming a C structure layout is a portable file format.</p><div class="codebox source-code"><span class="code-language">bash</span><button type="button" class="copy">Copy</button><pre><code>xxd reports/finding-001/original
+# Original lab format: literal magic, declared length, payload.
+python3 - &lt;&lt;&#x27;PY&#x27;
+from pathlib import Path
+b = Path(&#x27;reports/finding-001/original&#x27;).read_bytes()
+print(&#x27;total bytes:&#x27;, len(b))
+if len(b) &gt;= 3:
+    print(&#x27;magic:&#x27;, b[:2], &#x27;declared:&#x27;, b[2], &#x27;available:&#x27;, len(b)-3)
+PY</code></pre></div><p>Trace the smallest relevant relationship. For an undersized allocation, compare requested allocation bytes with the bytes later written. For an index bug, identify the accepted index range and the actual index. For a lifetime bug, draw an ownership timeline. This is more reliable than trying to infer impact from a register value alone.</p><p>Keep arithmetic in the appropriate type when proposing a fix. A comparison that narrows a size_t into int can recreate the bug in a new form. Prefer subtraction-based bounds checks only after proving the offset is within the available size.</p></section><section class="course-section"><h3>Minimize without changing the question</h3><p>A useful minimized testcase keeps the same causal failure while removing irrelevant structure. First make the original reproduce reliably. Then reduce it with an appropriate tool or a simple manual process. After each substantial reduction, compare the error class, the first invalid operation and the path to that operation.</p><p>The smallest crashing file is not always the best explanatory file. A four-byte input with a clear header and inconsistent length can be easier to understand than a one-byte input that triggers an earlier unrelated failure. Preserve both if they serve different purposes: one for the original finding, another for a separate defect.</p><ul><li>Keep the original artifact immutable.</li><li>State which signature the reduction must preserve.</li><li>Reproduce the reduced input outside the minimizer.</li><li>Record the tool, binary and runtime used for reduction.</li><li>Do not merge findings solely because both minimized files are short.</li></ul><p>For stateful or sequence-dependent failures, the unit being minimized may be an operation list rather than a byte file. Removing one earlier operation can prevent the later state from existing. A correct reducer must preserve those dependencies or validate the failure after each change.</p></section><section class="course-section"><h3>Cluster first, confirm root causes second</h3><p>A long campaign can save many files caused by the same defect. Automated triage tools such as CASR or stack-based grouping can reduce the review burden. Their signatures are useful hypotheses, not a final vulnerability count. One bug can produce different stacks, and different bugs can crash at the same generic copy routine.</p><p>Group initially by normalized failure type and relevant frames, then inspect representative inputs. If several files share the same source-level root cause and repair, they likely belong in one finding. If one group contains different allocation relationships or independent bad ownership transitions, split it even when the top frame matches.</p><div class="table-scroll"><table><thead><tr><th>Grouping signal</th><th>Useful for</th><th>Can mislead when</th></tr></thead><tbody><tr><td>Top frame</td><td>Fast rough categorization</td><td>Many callers share memcpy or abort</td></tr><tr><td>Stack signature</td><td>Prioritizing related traces</td><td>Inlining and optimization differ</td></tr><tr><td>Sanitizer class</td><td>Separating broad error types</td><td>One cause triggers several classes</td></tr><tr><td>Root-cause explanation</td><td>Final engineering finding</td><td>Requires manual investigation</td></tr></tbody></table></div><p>Keep tool versions and command syntax from the installed help. For CASR, inspect casr-afl --help before automating a release-specific invocation. Do not report a tool’s severity category as proof of exploitability; document what you actually reproduced and what remains unverified.</p></section><section class="course-section"><h3>Debug emulated binaries and kernel guests at the right layer</h3><p>For a foreign user-mode binary, an emulator’s GDB stub can expose guest registers and execution to a multi-architecture debugger. Match the executable symbols and architecture, and keep the same sysroot used during reproduction. A host debugger attached to the emulator process sees emulator internals unless you deliberately inspect guest state through the appropriate interface.</p><p>A kernel guest adds another boundary: use the matching uncompressed vmlinux for symbols and the guest kernel image used at boot. QEMU’s -s -S combination is a common lab technique to expose a GDB stub and pause startup; bind and expose debugging interfaces only within the intended lab. Kernel address randomization and module placement affect address interpretation.</p><p>The reproducibility record must say which layer failed: the target program, the emulator, the guest kernel, or the host. A QEMU assertion is not automatically a bug in the firmware parser. A guest kernel panic is not a user-mode sanitizer report. Classify the artifact before assigning it to the target owner.</p></section><section class="course-section"><h3>Verify a repair and write the report</h3><p>A repair should restore the intended invariant, not merely suppress the symptom. For FZ, validate the declared payload against the available bytes before entering the loop. Then rebuild and run the original and minimized reproducers, valid boundary cases and nearby malformed inputs. Resume a bounded fuzz campaign against the fixed target to look for related paths.</p><ol><li>State the target revision and affected API.</li><li>Describe expected and observed behavior.</li><li>Provide exact input and commands to reproduce.</li><li>Explain the first invalid operation and root cause.</li><li>Separate observed impact from assumptions.</li><li>Attach the fix and regression results.</li><li>Name an owner and the next action.</li></ol></section></div></details></section><section id="chapter-references" class="course-section"><div class="section-meta">FURTHER READING</div><h2>Current upstream documentation</h2><p>These are the upstream references behind the tooling notes. They are useful when comparing the workshop examples with a different installation.</p><ul><li><a href="https://clang.llvm.org/docs/AddressSanitizer.html" target="_blank" rel="noopener noreferrer">AddressSanitizer reports and symbolization</a></li></ul></section><section class="course-section chapter-takeaway" id="chapter-takeaway"><div class="section-meta">MY MAIN TAKEAWAY</div><h2>What I take from this chapter</h2><p>The useful result is an explanation another engineer can verify: which input-controlled value crossed which boundary, why the existing checks missed it, and how a fix restores the intended behavior.</p></section><label class="complete"><input type="checkbox" data-module="5"> Mark this chapter as read</label><p id="saved-status" class="muted" role="status">Progress is saved in this browser.</p><nav class="lesson-pagination" aria-label="Lesson navigation"><a href="lesson-05.html"><small>Previous chapter</small><span>Fuzzing binaries &amp; getting past parsing barriers</span></a><a href="lesson-07.html"><small>Next chapter</small><span>Applying the ideas to real projects</span></a></nav></article></div></main><footer class="shell"><span>PRACTICAL FUZZING · c0c0n 2026</span><span>Source material: Hardik Shah · <a href="https://fuzzing.in" target="_blank" rel="noopener noreferrer">fuzzing.in</a><br>Copyright © 2026 Hardik Shah. Notes based on the workshop guide.</span></footer><dialog id="image-dialog"><button id="close-image" aria-label="Close enlarged illustration">Close</button><img id="zoomed-image" alt=""><p id="image-caption"></p></dialog><script src="reader.js"></script></body></html>
